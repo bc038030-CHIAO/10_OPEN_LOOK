@@ -31,7 +31,17 @@ jobs:
           android {
               namespace 'local.multi'
               compileSdk 35
-              defaultConfig { applicationId 'local.multi'; minSdk 26; targetSdk 34; versionCode 2; versionName '1.02' }
+              defaultConfig { applicationId 'local.multi'; minSdk 26; targetSdk 34; versionCode 4; versionName '1.04' }
+              signingConfigs {
+                  release {
+                      storeFile rootProject.file('key.p12')
+                      storeType 'pkcs12'
+                      storePassword System.getenv('KEY_PASSWORD')
+                      keyAlias 'app'
+                      keyPassword System.getenv('KEY_PASSWORD')
+                  }
+              }
+              buildTypes { release { signingConfig signingConfigs.release } }
           }
           dependencies { implementation 'androidx.webkit:webkit:1.12.1' }
           END_OF_FILE
@@ -90,7 +100,7 @@ jobs:
                   root.setFitsSystemWindows(true);
                   LinearLayout bar = new LinearLayout(this);
                   TextView title = new TextView(this);
-                  title.setText("治喬開發APP V1.02");
+                  title.setText("治喬開發APP V1.04");
                   title.setGravity(android.view.Gravity.CENTER);
                   LinearLayout tabs = new LinearLayout(this);
                   Button[] tab = new Button[COUNT];
@@ -150,16 +160,16 @@ jobs:
                       s.setDomStorageEnabled(true);
                       w.setWebViewClient(new WebViewClient() {
                           @Override public void doUpdateVisitedHistory(WebView v, String u, boolean reloaded) {
-                              prefs.edit().putString("url" + i, u).apply();
+                              prefs.edit().putString("page" + i, u).apply();
                               if (i == current) url.setText(u);
                           }
                       });
                       box.addView(w);
                       views.put(i, w);
-                      w.loadUrl(prefs.getString("url" + i, "https://www.google.com"));
+                      w.loadUrl(prefs.getString("page" + i, "https://claude.ai"));
                   }
                   for (WebView v : views.values()) v.setVisibility(v == w ? View.VISIBLE : View.GONE);
-                  url.setText(prefs.getString("url" + i, "https://www.google.com"));
+                  url.setText(prefs.getString("page" + i, "https://claude.ai"));
               }
 
               @Override protected void onPause() {
@@ -176,8 +186,14 @@ jobs:
               }
           }
           END_OF_FILE
-      - run: gradle assembleDebug
+      - name: build-release
+        env:
+          KEY_BASE64: ${{ secrets.KEY_BASE64 }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "$KEY_BASE64" | base64 -d > key.p12
+          gradle assembleRelease
       - uses: actions/upload-artifact@v4
         with:
           name: apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/release/app-release.apk
