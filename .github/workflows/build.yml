@@ -31,7 +31,7 @@ jobs:
           android {
               namespace 'local.multi'
               compileSdk 35
-              defaultConfig { applicationId 'local.multi'; minSdk 26; targetSdk 34; versionCode 114; versionName '1.18' }
+              defaultConfig { applicationId 'local.multi'; minSdk 26; targetSdk 34; versionCode 114; versionName '2.0' }
               signingConfigs {
                   release {
                       storeFile rootProject.file('key.p12')
