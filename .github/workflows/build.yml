@@ -13,10 +13,15 @@ jobs:
           gradle-version: '8.9'
       - name: version
         run: |
-          # 第 1 次打包 = V2.01，之後每次 +0.01
+          # 打包編號 FIRST_RUN = V2.01，之後每次 +0.01
+          FIRST_RUN=20
+          N=$(( GITHUB_RUN_NUMBER - FIRST_RUN ))
+          if [ "$N" -lt 0 ]; then N=0; fi
+          V=$(( 201 + N ))
+          # CODE 是手機判斷新舊用的內部編號，只能越來越大
           CODE=$(( 200 + GITHUB_RUN_NUMBER ))
           echo "CODE=$CODE" >> "$GITHUB_ENV"
-          printf 'VER=%d.%02d\n' $(( CODE / 100 )) $(( CODE % 100 )) >> "$GITHUB_ENV"
+          printf 'VER=%d.%02d\n' $(( V / 100 )) $(( V % 100 )) >> "$GITHUB_ENV"
           echo "BUILD_DATE=$(TZ=Asia/Taipei date +%Y-%m-%d)" >> "$GITHUB_ENV"
       - name: create-project
         run: |
