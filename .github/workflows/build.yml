@@ -100,7 +100,7 @@ jobs:
                   root.setFitsSystemWindows(true);
                   LinearLayout bar = new LinearLayout(this);
                   TextView title = new TextView(this);
-                  title.setText("治喬視窗 V1.18");
+                  title.setText("治喬視窗 V2.0");
                   title.setTextSize(18);
                   title.setTextColor(0xFFFFFFFF);
                   title.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xFF4ADE80, 0xFF16A34A}));
