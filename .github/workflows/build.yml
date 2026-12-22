@@ -188,10 +188,10 @@ jobs:
           END_OF_FILE
       - name: build-release
         env:
-          KEY_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEY_BASE64: ${{ secrets.KEYSTORE_B64 }}
           KEY_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
-          test -n "$KEY_BASE64" -a -n "$KEY_PASSWORD" || { echo "::error::找不到 KEYSTORE_BASE64 或 KEYSTORE_PASSWORD"; exit 1; }
+          test -n "$KEY_BASE64" -a -n "$KEY_PASSWORD" || { echo "::error::找不到 KEYSTORE_B64 或 KEYSTORE_PASSWORD"; exit 1; }
           echo "$KEY_BASE64" | base64 -d > key.p12
           export KEY_ALIAS=$(keytool -list -v -keystore key.p12 -storepass:env KEY_PASSWORD -J-Duser.language=en | sed -n 's/^Alias name: //p' | head -1)
           gradle assembleRelease
