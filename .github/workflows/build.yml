@@ -485,8 +485,8 @@ jobs:
           echo "$KEY_BASE64" | base64 -d > key.p12
           export KEY_ALIAS=$(keytool -list -v -keystore key.p12 -storepass:env KEY_PASSWORD -J-Duser.language=en | sed -n 's/^Alias name: //p' | head -1)
           gradle assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk "治喬視窗-V1.18.apk"
+          cp app/build/outputs/apk/release/app-release.apk "治喬視窗-V2.0.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: 治喬視窗
-          path: 治喬視窗-V1.18.apk
+          name: 治喬視窗APP
+          path: 治喬視窗-V2.0.apk
