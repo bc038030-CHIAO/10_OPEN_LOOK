@@ -69,10 +69,30 @@ jobs:
           }
           dependencies { implementation 'androidx.webkit:webkit:1.12.1' }
           END_OF_FILE
+          mkdir -p app/src/main/res/values app/src/main/res/drawable app/src/main/res/mipmap-anydpi-v26
+          cat > app/src/main/res/values/colors.xml <<'END_OF_FILE'
+          <resources><color name="icon_bg">#1565C0</color></resources>
+          END_OF_FILE
+          cat > app/src/main/res/drawable/icon_fg.xml <<'END_OF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+            <path android:fillColor="#FFFFFF" android:pathData="M33,33h19v19h-19z"/>
+            <path android:fillColor="#FFFFFF" android:pathData="M56,33h19v19h-19z"/>
+            <path android:fillColor="#FFFFFF" android:pathData="M33,56h19v19h-19z"/>
+            <path android:fillColor="#FFC107" android:pathData="M56,56h19v19h-19z"/>
+          </vector>
+          END_OF_FILE
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'END_OF_FILE'
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+            <background android:drawable="@color/icon_bg"/>
+            <foreground android:drawable="@drawable/icon_fg"/>
+          </adaptive-icon>
+          END_OF_FILE
           cat > app/src/main/AndroidManifest.xml <<'END_OF_FILE'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.INTERNET"/>
-            <application android:label="多帳號瀏覽器" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+            <application android:icon="@mipmap/ic_launcher" android:label="多帳號瀏覽器" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
               <activity android:name=".MainActivity" android:exported="true"
                   android:configChanges="orientation|screenSize|keyboardHidden">
                 <intent-filter>
@@ -103,8 +123,11 @@ jobs:
           public class MainActivity extends Activity {
               static final int COUNT = 20, MAX_ALIVE = 5; // 同時保留在記憶體的分頁數
               final LinkedHashMap<Integer, WebView> views = new LinkedHashMap<>(16, 0.75f, true);
-              FrameLayout box;
+              LinearLayout box;
+              int mode = 1; // 同時顯示的畫面數：1、2、4
+              final LinkedHashMap<Integer, TextView> labels = new LinkedHashMap<>();
               EditText url;
+              Spinner pick;
               SharedPreferences prefs;
               int current = 0;
 
@@ -123,7 +146,7 @@ jobs:
                   root.setOrientation(LinearLayout.VERTICAL);
                   root.setFitsSystemWindows(true);
                   LinearLayout bar = new LinearLayout(this);
-                  Spinner pick = new Spinner(this);
+                  pick = new Spinner(this);
                   String[] names = new String[COUNT];
                   for (int i = 0; i < COUNT; i++) names[i] = "帳號 " + (i + 1);
                   pick.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
@@ -135,12 +158,23 @@ jobs:
                   bar.addView(pick);
                   bar.addView(url, new LinearLayout.LayoutParams(0, -2, 1));
                   bar.addView(reload, new LinearLayout.LayoutParams(-2, -2));
-                  box = new FrameLayout(this);
+                  box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
                   TextView banner = new TextView(this);
                   banner.setText(R.string.banner);
                   banner.setGravity(android.view.Gravity.CENTER);
                   banner.setPadding(0, 8, 0, 8);
                   root.addView(banner);
+                  mode = prefs.getInt("mode", 1);
+                  Button multi = new Button(this);
+                  multi.setText(mode == 1 ? "單開" : mode + "開");
+                  multi.setOnClickListener(v -> {
+                      mode = mode == 1 ? 2 : mode == 2 ? 4 : 1;
+                      multi.setText(mode == 1 ? "單開" : mode + "開");
+                      prefs.edit().putInt("mode", mode).apply();
+                      render();
+                  });
+                  bar.addView(multi, new LinearLayout.LayoutParams(-2, -2));
                   root.addView(bar);
                   root.addView(box, new LinearLayout.LayoutParams(-1, 0, 1));
                   setContentView(root);
@@ -160,33 +194,77 @@ jobs:
               }
 
               void show(int i) {
+                  if (i == current && box.getChildCount() > 0) return;
                   current = i;
-                  WebView w = views.get(i);
-                  if (w == null) {
-                      if (views.size() >= MAX_ALIVE) {
-                          Integer old = views.keySet().iterator().next();
-                          WebView dead = views.remove(old);
-                          box.removeView(dead);
-                          dead.destroy();
+                  render();
+              }
+
+              // 依目前帳號排版：2 開為上下，4 開為 2x2
+              void render() {
+                  for (WebView v : views.values())
+                      if (v.getParent() != null) ((android.view.ViewGroup) v.getParent()).removeView(v);
+                  box.removeAllViews();
+                  labels.clear();
+                  int start = current / mode * mode;
+                  for (int k = 0; k < mode; k++) views.get(start + k); // 標記為最近使用，避免被回收
+                  int cols = mode == 4 ? 2 : 1;
+                  LinearLayout row = null;
+                  for (int k = 0; k < mode; k++) {
+                      final int id = start + k;
+                      if (k % cols == 0) {
+                          row = new LinearLayout(this);
+                          box.addView(row, new LinearLayout.LayoutParams(-1, 0, 1));
                       }
-                      w = new WebView(this);
-                      // 必須在其他操作前指定設定檔，每個帳號的 Cookie 與儲存資料獨立
-                      WebViewCompat.setProfile(w, "account-" + i);
-                      WebSettings s = w.getSettings();
-                      s.setJavaScriptEnabled(true);
-                      s.setDomStorageEnabled(true);
-                      w.setWebViewClient(new WebViewClient() {
-                          @Override public void doUpdateVisitedHistory(WebView v, String u, boolean reloaded) {
-                              prefs.edit().putString("url" + i, u).apply();
-                              if (i == current) url.setText(u);
-                          }
-                      });
-                      box.addView(w);
-                      views.put(i, w);
-                      w.loadUrl(prefs.getString("url" + i, "https://www.google.com"));
+                      LinearLayout cell = new LinearLayout(this);
+                      cell.setOrientation(LinearLayout.VERTICAL);
+                      cell.setPadding(2, 2, 2, 2);
+                      if (mode > 1) {
+                          TextView label = new TextView(this);
+                          label.setGravity(android.view.Gravity.CENTER);
+                          label.setOnClickListener(v -> focus(id));
+                          labels.put(id, label);
+                          cell.addView(label, new LinearLayout.LayoutParams(-1, -2));
+                      }
+                      WebView w = views.get(id);
+                      if (w == null) w = create(id);
+                      cell.addView(w, new LinearLayout.LayoutParams(-1, 0, 1));
+                      row.addView(cell, new LinearLayout.LayoutParams(0, -1, 1));
                   }
-                  for (WebView v : views.values()) v.setVisibility(v == w ? View.VISIBLE : View.GONE);
+                  focus(current);
+              }
+
+              void focus(int i) {
+                  current = i;
+                  for (int id : labels.keySet())
+                      labels.get(id).setText((id == i ? "● " : "○ ") + "帳號 " + (id + 1));
                   url.setText(prefs.getString("url" + i, "https://www.google.com"));
+                  if (pick.getSelectedItemPosition() != i) pick.setSelection(i);
+              }
+
+              WebView create(int i) {
+                  if (views.size() >= MAX_ALIVE) {
+                      Integer old = views.keySet().iterator().next();
+                      views.remove(old).destroy();
+                  }
+                  WebView w = new WebView(this);
+                  // 必須在其他操作前指定設定檔，每個帳號的 Cookie 與儲存資料獨立
+                  WebViewCompat.setProfile(w, "account-" + i);
+                  WebSettings s = w.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  w.setWebViewClient(new WebViewClient() {
+                      @Override public void doUpdateVisitedHistory(WebView v, String u, boolean reloaded) {
+                          prefs.edit().putString("url" + i, u).apply();
+                          if (i == current) url.setText(u);
+                      }
+                  });
+                  w.setOnTouchListener((v, e) -> {
+                      if (e.getAction() == android.view.MotionEvent.ACTION_DOWN && current != i) focus(i);
+                      return false;
+                  });
+                  views.put(i, w);
+                  w.loadUrl(prefs.getString("url" + i, "https://www.google.com"));
+                  return w;
               }
 
               @Override protected void onPause() {
