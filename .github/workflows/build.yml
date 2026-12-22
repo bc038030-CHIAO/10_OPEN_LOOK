@@ -1,1 +1,171 @@
+name: build-apk
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: create-project
+        run: |
+          mkdir -p app/src/main/java/local/multi
+          cat > settings.gradle <<'END_OF_FILE'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "MultiAccount"
+          include ':app'
+          END_OF_FILE
+          cat > build.gradle <<'END_OF_FILE'
+          plugins { id 'com.android.application' version '8.7.3' apply false }
+          END_OF_FILE
+          cat > gradle.properties <<'END_OF_FILE'
+          android.useAndroidX=true
+          END_OF_FILE
+          cat > app/build.gradle <<'END_OF_FILE'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'local.multi'
+              compileSdk 35
+              defaultConfig { applicationId 'local.multi'; minSdk 26; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          dependencies { implementation 'androidx.webkit:webkit:1.12.1' }
+          END_OF_FILE
+          cat > app/src/main/AndroidManifest.xml <<'END_OF_FILE'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <application android:label="多帳號瀏覽器" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true"
+                  android:configChanges="orientation|screenSize|keyboardHidden">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          END_OF_FILE
+          cat > app/src/main/java/local/multi/MainActivity.java <<'END_OF_FILE'
+          package local.multi;
 
+          import android.app.Activity;
+          import android.content.SharedPreferences;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.inputmethod.EditorInfo;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.*;
+          import androidx.webkit.ProfileStore;
+          import androidx.webkit.WebViewCompat;
+          import androidx.webkit.WebViewFeature;
+          import java.util.LinkedHashMap;
+
+          public class MainActivity extends Activity {
+              static final int COUNT = 20, MAX_ALIVE = 5; // 同時保留在記憶體的分頁數
+              final LinkedHashMap<Integer, WebView> views = new LinkedHashMap<>(16, 0.75f, true);
+              FrameLayout box;
+              EditText url;
+              SharedPreferences prefs;
+              int current = 0;
+
+              @Override protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                      TextView t = new TextView(this);
+                      t.setText("請到 Play 商店更新「Android System WebView」和 Chrome 後再開啟。");
+                      t.setPadding(48, 96, 48, 48);
+                      setContentView(t);
+                      return;
+                  }
+                  prefs = getPreferences(MODE_PRIVATE);
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setFitsSystemWindows(true);
+                  LinearLayout bar = new LinearLayout(this);
+                  Spinner pick = new Spinner(this);
+                  String[] names = new String[COUNT];
+                  for (int i = 0; i < COUNT; i++) names[i] = "帳號 " + (i + 1);
+                  pick.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
+                  url = new EditText(this);
+                  url.setSingleLine();
+                  url.setImeOptions(EditorInfo.IME_ACTION_GO);
+                  Button reload = new Button(this);
+                  reload.setText("重整");
+                  bar.addView(pick);
+                  bar.addView(url, new LinearLayout.LayoutParams(0, -2, 1));
+                  bar.addView(reload, new LinearLayout.LayoutParams(-2, -2));
+                  box = new FrameLayout(this);
+                  root.addView(bar);
+                  root.addView(box, new LinearLayout.LayoutParams(-1, 0, 1));
+                  setContentView(root);
+
+                  url.setOnEditorActionListener((v, action, event) -> {
+                      String s = url.getText().toString().trim();
+                      if (s.isEmpty()) return true;
+                      if (!s.matches("(?i)^https?://.*")) s = "https://" + s;
+                      views.get(current).loadUrl(s);
+                      return true;
+                  });
+                  reload.setOnClickListener(v -> views.get(current).reload());
+                  pick.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                      @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) { show(pos); }
+                      @Override public void onNothingSelected(AdapterView<?> p) {}
+                  });
+              }
+
+              void show(int i) {
+                  current = i;
+                  WebView w = views.get(i);
+                  if (w == null) {
+                      if (views.size() >= MAX_ALIVE) {
+                          Integer old = views.keySet().iterator().next();
+                          WebView dead = views.remove(old);
+                          box.removeView(dead);
+                          dead.destroy();
+                      }
+                      w = new WebView(this);
+                      // 必須在其他操作前指定設定檔，每個帳號的 Cookie 與儲存資料獨立
+                      WebViewCompat.setProfile(w, "account-" + i);
+                      WebSettings s = w.getSettings();
+                      s.setJavaScriptEnabled(true);
+                      s.setDomStorageEnabled(true);
+                      w.setWebViewClient(new WebViewClient() {
+                          @Override public void doUpdateVisitedHistory(WebView v, String u, boolean reloaded) {
+                              prefs.edit().putString("url" + i, u).apply();
+                              if (i == current) url.setText(u);
+                          }
+                      });
+                      box.addView(w);
+                      views.put(i, w);
+                      w.loadUrl(prefs.getString("url" + i, "https://www.google.com"));
+                  }
+                  for (WebView v : views.values()) v.setVisibility(v == w ? View.VISIBLE : View.GONE);
+                  url.setText(prefs.getString("url" + i, "https://www.google.com"));
+              }
+
+              @Override protected void onPause() {
+                  super.onPause();
+                  if (prefs != null)
+                      for (int i : views.keySet())
+                          ProfileStore.getInstance().getOrCreateProfile("account-" + i).getCookieManager().flush();
+              }
+
+              @Override public void onBackPressed() {
+                  WebView w = views.get(current);
+                  if (w != null && w.canGoBack()) w.goBack();
+                  else super.onBackPressed();
+              }
+          }
+          END_OF_FILE
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: app/build/outputs/apk/debug/app-debug.apk
