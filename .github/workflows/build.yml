@@ -3,6 +3,8 @@ on: [push, workflow_dispatch]
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      FIRST_RUN: 7  # 這個編號的建置 = V1.00，之後每次 +0.01
     steps:
       - uses: actions/setup-java@v4
         with:
@@ -11,6 +13,23 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: version
+        run: |
+          N=$(( GITHUB_RUN_NUMBER - FIRST_RUN ))
+          if [ "$N" -lt 0 ]; then N=0; fi
+          V=$(( 100 + N ))
+          printf 'VER=%d.%02d\n' $(( V / 100 )) $(( V % 100 )) >> "$GITHUB_ENV"
+          echo "BUILD_DATE=$(TZ=Asia/Taipei date +%Y-%m-%d)" >> "$GITHUB_ENV"
+      - name: keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::請先設定 KEYSTORE_B64 和 KEYSTORE_PASSWORD"
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > release.keystore
       - name: create-project
         run: |
           mkdir -p app/src/main/java/local/multi
@@ -31,7 +50,22 @@ jobs:
           android {
               namespace 'local.multi'
               compileSdk 35
-              defaultConfig { applicationId 'local.multi'; minSdk 26; targetSdk 34; versionCode 1; versionName '1.0' }
+              defaultConfig {
+                  applicationId 'local.multi'
+                  minSdk 26
+                  targetSdk 34
+                  versionCode Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '1')
+                  versionName System.getenv('VER') ?: '1.00'
+                  resValue 'string', 'banner', "治喬開發APP V${System.getenv('VER') ?: '1.00'}  ${System.getenv('BUILD_DATE') ?: ''}"
+              }
+              signingConfigs { release {
+                  storeFile rootProject.file('release.keystore')
+                  storePassword System.getenv('KEYSTORE_PASSWORD')
+                  keyAlias 'release'
+                  keyPassword System.getenv('KEYSTORE_PASSWORD')
+              } }
+              buildTypes { release { signingConfig signingConfigs.release; minifyEnabled false } }
+              lint { checkReleaseBuilds false }
           }
           dependencies { implementation 'androidx.webkit:webkit:1.12.1' }
           END_OF_FILE
@@ -102,6 +136,11 @@ jobs:
                   bar.addView(url, new LinearLayout.LayoutParams(0, -2, 1));
                   bar.addView(reload, new LinearLayout.LayoutParams(-2, -2));
                   box = new FrameLayout(this);
+                  TextView banner = new TextView(this);
+                  banner.setText(R.string.banner);
+                  banner.setGravity(android.view.Gravity.CENTER);
+                  banner.setPadding(0, 8, 0, 8);
+                  root.addView(banner);
                   root.addView(bar);
                   root.addView(box, new LinearLayout.LayoutParams(-1, 0, 1));
                   setContentView(root);
@@ -164,8 +203,10 @@ jobs:
               }
           }
           END_OF_FILE
-      - run: gradle assembleDebug
+      - run: gradle assembleRelease
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
       - uses: actions/upload-artifact@v4
         with:
-          name: apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: apk-V${{ env.VER }}
+          path: app/build/outputs/apk/release/app-release.apk
