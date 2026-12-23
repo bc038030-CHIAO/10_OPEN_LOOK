@@ -16,11 +16,11 @@ jobs:
           gradle-version: '8.9'
       - name: version
         run: |
-          # 打包編號 FIRST_RUN = V2.01，之後每次 +0.01
-          FIRST_RUN=20
+          # 打包編號 FIRST_RUN = V3.00，之後每次 +0.01
+          FIRST_RUN=31
           N=$(( GITHUB_RUN_NUMBER - FIRST_RUN ))
           if [ "$N" -lt 0 ]; then N=0; fi
-          V=$(( 201 + N ))
+          V=$(( 300 + N ))
           # CODE 是手機判斷新舊用的內部編號，只能越來越大
           CODE=$(( 200 + GITHUB_RUN_NUMBER ))
           echo "CODE=$CODE" >> "$GITHUB_ENV"
@@ -52,7 +52,7 @@ jobs:
                   targetSdk 34
                   versionCode Integer.parseInt(System.getenv('CODE'))
                   versionName System.getenv('VER')
-                  resValue 'string', 'banner', "治喬開發APP V${System.getenv('VER')}  ${System.getenv('BUILD_DATE')}"
+                  resValue 'string', 'banner', "治喬開發APP\u3000V${System.getenv('VER')}\u3000${System.getenv('BUILD_DATE')}"
               }
               signingConfigs {
                   release {
@@ -99,7 +99,7 @@ jobs:
           import java.util.LinkedHashMap;
 
           public class MainActivity extends Activity {
-              static final int COUNT = 14, MAX_ALIVE = 8; // 同時保留在記憶體的分頁數
+              static final int COUNT = 15, MAX_ALIVE = 8; // 同時保留在記憶體的分頁數
               final LinkedHashMap<Integer, WebView> views = new LinkedHashMap<>(16, 0.75f, true);
               FrameLayout box;
               EditText url;
@@ -123,12 +123,15 @@ jobs:
                   root.setFitsSystemWindows(true);
                   root.setBackgroundColor(0xFFFFFFFF);
                   LinearLayout bar = new LinearLayout(this);
+                  bar.setBaselineAligned(false);
+                  final int rowH = (int) (30 * getResources().getDisplayMetrics().density); // 分頁、網址列、按鈕的高度
                   TextView title = new TextView(this);
                   title.setText(R.string.banner);
-                  title.setTextSize(18);
+                  title.setTextSize(12);
                   title.setTextColor(0xFFFFFFFF);
                   title.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xFF4ADE80, 0xFF16A34A}));
-                  title.setPadding(0, 24, 0, 24);
+                  title.setPadding(0, 0, 0, 0);
+                  title.setIncludeFontPadding(false);
                   title.setGravity(android.view.Gravity.CENTER);
                   LinearLayout tabs = new LinearLayout(this);
                   Button[] tab = new Button[COUNT];
@@ -139,6 +142,8 @@ jobs:
                       tab[i].setMinWidth(0);
                       tab[i].setMinimumWidth(0);
                       tab[i].setPadding(0, 0, 0, 0);
+                      tab[i].setMinHeight(0);
+                      tab[i].setMinimumHeight(0);
                       tab[i].setTextSize(11);
                       tab[i].setSingleLine();
                       tab[i].setTextColor(0xFFFFFFFF);
@@ -147,16 +152,18 @@ jobs:
                           for (int k = 0; k < COUNT; k++) tab[k].setAlpha(k == n ? 1f : 0.4f);
                           show(n);
                       });
-                      tabs.addView(tab[i], new LinearLayout.LayoutParams(0, -2, 1));
+                      tabs.addView(tab[i], new LinearLayout.LayoutParams(0, rowH, 1));
                   }
                   url = new EditText(this);
                   url.setSingleLine();
                   url.setSelectAllOnFocus(true);
                   url.setImeOptions(EditorInfo.IME_ACTION_GO);
                   Button reload = new Button(this);
-                  reload.setText("重整");
-                  bar.addView(url, new LinearLayout.LayoutParams(0, -2, 1));
-                  bar.addView(reload, new LinearLayout.LayoutParams(-2, -2));
+                  reload.setText("↻ 重整");
+                  url.setTextSize(13);
+                  url.setPadding(12, 0, 12, 0);
+                  bar.addView(url, new LinearLayout.LayoutParams(0, rowH, 1));
+                  bar.addView(reload, new LinearLayout.LayoutParams(-2, rowH));
                   LinearLayout tools = new LinearLayout(this);
                   Button home = new Button(this);
                   home.setText("登入頁");
@@ -171,8 +178,16 @@ jobs:
                       if (m.find()) views.get(current).loadUrl(m.group().split("[\\r\\n]")[0]);
                       else Toast.makeText(this, "請先到信箱長按登入按鈕，選「複製連結」", Toast.LENGTH_LONG).show();
                   });
-                  tools.addView(home, new LinearLayout.LayoutParams(0, -2, 1));
-                  tools.addView(paste, new LinearLayout.LayoutParams(0, -2, 2));
+                  for (Button b : new Button[]{reload, home, paste}) {
+                      b.setTextSize(12);
+                      b.setMinHeight(0);
+                      b.setMinimumHeight(0);
+                      b.setPadding(24, 0, 24, 0);
+                  }
+                  reload.setMinWidth(0);
+                  reload.setMinimumWidth(0);
+                  tools.addView(home, new LinearLayout.LayoutParams(0, rowH, 1));
+                  tools.addView(paste, new LinearLayout.LayoutParams(0, rowH, 2));
                   box = new FrameLayout(this);
                   root.addView(title);
                   root.addView(tabs);
