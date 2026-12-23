@@ -212,6 +212,8 @@ jobs:
             #panel, #files { background:#fff; }
             h3 { color:#003399; border-bottom:2px solid #6375D6; padding-bottom:3px; }
             .item { background:#D6DFF7; border-radius:3px; }
+            body { user-select:none; }
+            input { user-select:text; }
           </style>
           </head>
           <body>
