@@ -22,7 +22,7 @@ jobs:
       - name: create-project
         run: |
           cat > main.js <<'END_OF_FILE'
-          const { app, BrowserWindow, ipcMain, clipboard, Menu, dialog, shell, session } = require('electron');
+          const { app, BrowserWindow, ipcMain, clipboard, Menu, dialog, shell, session, nativeImage } = require('electron');
           const fs = require('fs');
           const path = require('path');
           // 可攜式：登入資料和檔案都放在 EXE 旁邊
@@ -159,6 +159,12 @@ jobs:
                 filters: [{ name: 'Office 檔案', extensions: ['doc', 'docx', 'xls', 'xlsx', 'csv', 'ppt', 'pptx'] }] });
               return r.canceled ? '' : shell.openPath(r.filePaths[0]);
             });
+            // 檔案縮圖；做不出縮圖時改用該檔案的程式圖示
+            ipcMain.handle('thumb', async (e, file) => {
+              if (!unlocked) return '';
+              try { return (await nativeImage.createThumbnailFromPath(file, { width: 96, height: 96 })).toDataURL(); } catch (err) {}
+              try { return (await app.getFileIcon(file, { size: 'large' })).toDataURL(); } catch (err) { return ''; }
+            });
             ipcMain.handle('openFile', (e, file) => unlocked ? shell.openPath(file) : '');
             win = new BrowserWindow({
               width: 1200, height: 850, backgroundColor: '#ffffff',
@@ -209,6 +215,7 @@ jobs:
             readClip: () => ipcRenderer.invoke('clip'),
             pickFolder: () => ipcRenderer.invoke('pickFolder'),
             listDir: dir => ipcRenderer.invoke('listDir', dir),
+            thumb: file => ipcRenderer.invoke('thumb', file),
             openFile: file => ipcRenderer.invoke('openFile', file),
             office: name => ipcRenderer.invoke('office', name),
             openOffice: () => ipcRenderer.invoke('openOffice'),
@@ -318,7 +325,10 @@ jobs:
             #rec { position:fixed; inset:0; z-index:31; background:#ECE9D8; text-align:center; padding-top:25vh; }
             #lock { position:fixed; inset:0; z-index:30; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:#ECE9D8; }
             #lock input { width:260px; }
+            #caps { color:#B35C00; }
             #lockmsg { color:#B00020; min-height:1.4em; }
+            .file b { height:96px; line-height:96px; }
+            .file img { max-width:96px; max-height:96px; vertical-align:middle; }
           </style>
           </head>
           <body>
@@ -328,6 +338,8 @@ jobs:
             <input id="pw" type="password" placeholder="密碼">
             <input id="pw2" type="password" placeholder="再輸入一次" hidden>
             <input id="hint" maxlength="100" placeholder="密碼提示（可不填，訪客也看得到）" hidden>
+            <button id="eye" type="button">👁 顯示密碼</button>
+            <div id="caps"></div>
             <div id="lockmsg"></div>
             <button id="showhint">密碼提示</button>
             <button id="enter">主人登入</button>
@@ -505,6 +517,17 @@ jobs:
             tabs[i].title = folders[i] || site || '';
           }
 
+          // 捲到看得見時才產生縮圖，大資料夾才不會卡
+          const thumbs = new IntersectionObserver(entries => entries.forEach(async en => {
+            if (!en.isIntersecting) return;
+            thumbs.unobserve(en.target);
+            const url = await app.thumb(en.target.dataset.path);
+            if (!url) return;
+            const img = new Image();
+            img.src = url;
+            img.draggable = false;
+            en.target.firstChild.replaceChildren(img);
+          }));
           // 在目前分頁顯示電腦資料夾
           async function openFolder(dir) {
             const i = current;
@@ -540,6 +563,7 @@ jobs:
               icon.textContent = x.dir ? '📁' : /\.docx?$/i.test(x.name) ? '📘' : /\.(xlsx?|csv)$/i.test(x.name) ? '📗' : /\.pptx?$/i.test(x.name) ? '📙' : '📄';
               d.append(icon, x.name);
               d.ondblclick = () => x.dir ? openFolder(x.path) : app.openFile(x.path);
+              if (!x.dir) { d.dataset.path = x.path; thumbs.observe(d); }
               grid.appendChild(d);
             });
           }
@@ -696,6 +720,15 @@ jobs:
             if (r.ok) return welcome(r.code);
             $('lockmsg').textContent = resetting ? '救援碼錯誤' : '密碼錯誤';
           }
+          $('eye').onclick = () => {
+            const show = $('pw').type === 'password';
+            $('pw').type = $('pw2').type = show ? 'text' : 'password';
+            $('eye').textContent = show ? '🙈 隱藏密碼' : '👁 顯示密碼';
+            $('pw').focus();
+          };
+          for (const type of ['keydown', 'keyup']) $('lock').addEventListener(type, e => {
+            if (e.getModifierState) $('caps').textContent = e.getModifierState('CapsLock') ? '⚠ Caps Lock 開著（目前是大寫）' : '';
+          });
           $('showhint').onclick = async () => { $('lockmsg').textContent = '提示：' + (await app.hint() || '沒有設定'); };
           $('forgot').onclick = () => {
             if (first) return;
