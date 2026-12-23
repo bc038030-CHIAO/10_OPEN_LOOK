@@ -99,7 +99,7 @@ jobs:
           import java.util.LinkedHashMap;
 
           public class MainActivity extends Activity {
-              static final int COUNT = 8, MAX_ALIVE = 8; // 同時保留在記憶體的分頁數
+              static final int COUNT = 14, MAX_ALIVE = 8; // 同時保留在記憶體的分頁數
               final LinkedHashMap<Integer, WebView> views = new LinkedHashMap<>(16, 0.75f, true);
               FrameLayout box;
               EditText url;
@@ -138,6 +138,9 @@ jobs:
                       tab[i].setText(String.valueOf(i + 1));
                       tab[i].setMinWidth(0);
                       tab[i].setMinimumWidth(0);
+                      tab[i].setPadding(0, 0, 0, 0);
+                      tab[i].setTextSize(11);
+                      tab[i].setSingleLine();
                       tab[i].setTextColor(0xFFFFFFFF);
                       tab[i].setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF22C55E));
                       tab[i].setOnClickListener(v -> {
