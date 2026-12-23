@@ -22,7 +22,7 @@ jobs:
       - name: create-project
         run: |
           cat > main.js <<'END_OF_FILE'
-          const { app, BrowserWindow, ipcMain, clipboard, Menu, dialog, shell } = require('electron');
+          const { app, BrowserWindow, ipcMain, clipboard, Menu, dialog, shell, session } = require('electron');
           const fs = require('fs');
           const path = require('path');
           // 可攜式：登入資料和檔案都放在 EXE 旁邊
@@ -55,6 +55,12 @@ jobs:
 
           if (!app.requestSingleInstanceLock()) app.quit();
           let win;
+          // 登入權：unlocked = 主人模式；否則是訪客
+          let unlocked = false;
+          const searchWins = new Set();
+          const crypto = require('crypto');
+          const authFile = () => path.join(app.getPath('userData'), 'auth.json');
+          const hash = (pw, salt) => crypto.scryptSync(pw, salt, 32);
 
           const textUrl = t => 'https://www.google.com/search?q=' + encodeURIComponent(t.trim().slice(0, 1000));
           const imageUrl = u => 'https://lens.google.com/uploadbyurl?url=' + encodeURIComponent(u);
@@ -63,19 +69,76 @@ jobs:
           function search(kind, value) {
             if (!value || !value.trim()) return;
             if (kind === 'image' && !/^https?:\/\//i.test(value)) return;
-            const w = new BrowserWindow({ width: 1000, height: 750, webPreferences: { partition: 'persist:search' } });
+            const partition = unlocked ? 'persist:search' : 'guest-search';
+            const w = new BrowserWindow({ width: 1000, height: 750, webPreferences: { partition } });
+            searchWins.add(w);
+            w.on('closed', () => searchWins.delete(w));
             w.loadURL(kind === 'image' ? imageUrl(value) : textUrl(value));
           }
 
           app.whenReady().then(() => {
             Menu.setApplicationMenu(null);
+            ipcMain.handle('hasPassword', () => fs.existsSync(authFile()));
+            const readAuth = () => JSON.parse(fs.readFileSync(authFile(), 'utf8'));
+            const seal = pw => { const salt = crypto.randomBytes(16).toString('hex'); return { salt, hash: hash(pw, salt).toString('hex') }; };
+            const match = (pw, a) => !!a && crypto.timingSafeEqual(hash(pw, a.salt), Buffer.from(a.hash, 'hex'));
+            const writeAuth = a => { fs.writeFileSync(authFile() + '.tmp', JSON.stringify(a)); fs.renameSync(authFile() + '.tmp', authFile()); };
+            const newCode = () => crypto.randomBytes(10).toString('hex').toUpperCase().match(/.{4}/g).join('-');
+            const clean = c => String(c).replace(/[^0-9a-f]/gi, '').toUpperCase();
+            // 回傳 { ok, code }；code 只在新產生救援碼時出現一次
+            ipcMain.handle('hint', () => { try { return readAuth().hint || ''; } catch (err) { return ''; } });
+            // 提示不能包含密碼本身
+            const safeHint = (h, pw) => { const t = String(h || '').trim().slice(0, 100); return t.toLowerCase().includes(pw.toLowerCase()) ? '' : t; };
+            ipcMain.handle('unlock', (e, pw, hint) => {
+              if (typeof pw !== 'string') return { ok: false };
+              try {
+                let a = {};
+                if (fs.existsSync(authFile())) {
+                  a = readAuth();
+                  if (!match(pw, a)) return { ok: false };
+                } else {
+                  if (pw.length < 4) return { ok: false };
+                  a = { ...seal(pw), hint: safeHint(hint, pw) };
+                }
+                let code;
+                if (!a.recovery) { code = newCode(); a.recovery = seal(clean(code)); writeAuth(a); }
+                unlocked = true;
+                return { ok: true, code };
+              } catch (err) { return { ok: false }; }
+            });
+            // 忘記密碼：用救援碼設定新密碼，同時換一組新的救援碼
+            ipcMain.handle('reset', (e, old, pw, hint) => {
+              try {
+                if (typeof pw !== 'string' || pw.length < 4 || !match(clean(old), readAuth().recovery)) return { ok: false };
+                const code = newCode();
+                writeAuth({ ...seal(pw), hint: safeHint(hint, pw), recovery: seal(clean(code)) });
+                unlocked = true;
+                return { ok: true, code };
+              } catch (err) { return { ok: false }; }
+            });
+            // 打開 Gmail 寫信畫面，由使用者自己按傳送
+            ipcMain.handle('mail', (e, to, code) => {
+              if (!unlocked) return;
+              const q = new URLSearchParams({ view: 'cm', fs: '1', to: String(to), su: '治喬視窗救援碼', body: '治喬視窗救援碼：' + code });
+              return shell.openExternal('https://mail.google.com/mail/?' + q);
+            });
+            // 鎖定：關掉搜尋視窗、清掉訪客資料、回到密碼畫面
+            ipcMain.handle('lock', async () => {
+              unlocked = false;
+              for (const w of searchWins) w.destroy();
+              const names = ['guest-search', ...Array.from({ length: 25 }, (x, i) => 'guest-account-' + i)];
+              await Promise.all(names.map(n => session.fromPartition(n).clearStorageData()));
+              win.reload();
+            });
             ipcMain.handle('clip', () => clipboard.readText());
             ipcMain.on('search', (e, kind, value) => search(kind, value));
             ipcMain.handle('pickFolder', async () => {
+              if (!unlocked) return null;
               const r = await dialog.showOpenDialog(win, { title: '選擇資料夾', defaultPath: filesDir, properties: ['openDirectory'] });
               return r.canceled ? null : r.filePaths[0];
             });
             ipcMain.handle('listDir', async (e, dir) => {
+              if (!unlocked) throw new Error('locked');
               const full = path.resolve(dir);
               const items = (await fs.promises.readdir(full, { withFileTypes: true }))
                 .filter(x => !x.name.startsWith('.'))
@@ -91,17 +154,20 @@ jobs:
               require('child_process').execFile('cmd', ['/c', 'start', '', office[name]], err => done(!err));
             }));
             ipcMain.handle('openOffice', async () => {
+              if (!unlocked) return '';
               const r = await dialog.showOpenDialog(win, { title: '開啟 Office 檔案', properties: ['openFile'],
                 filters: [{ name: 'Office 檔案', extensions: ['doc', 'docx', 'xls', 'xlsx', 'csv', 'ppt', 'pptx'] }] });
               return r.canceled ? '' : shell.openPath(r.filePaths[0]);
             });
-            ipcMain.handle('openFile', (e, file) => shell.openPath(file));
+            ipcMain.handle('openFile', (e, file) => unlocked ? shell.openPath(file) : '');
             win = new BrowserWindow({
               width: 1200, height: 850, backgroundColor: '#ffffff',
               title: '治喬視窗', icon: path.join(__dirname, 'icon.png'),
               webPreferences: { preload: path.join(__dirname, 'preload.js'), webviewTag: true }
             });
-            win.webContents.on('will-attach-webview', (e, prefs) => {
+            win.webContents.on('will-attach-webview', (e, prefs, params) => {
+              // 沒輸入密碼時，不准掛上存有帳號的分頁
+              if (!unlocked && !String(params.partition).startsWith('guest-')) return e.preventDefault();
               prefs.preload = path.join(__dirname, 'guest.js');
             });
             win.loadFile('index.html');
@@ -134,6 +200,12 @@ jobs:
           cat > preload.js <<'END_OF_FILE'
           const { contextBridge, ipcRenderer } = require('electron');
           contextBridge.exposeInMainWorld('app', {
+            hasPassword: () => ipcRenderer.invoke('hasPassword'),
+            hint: () => ipcRenderer.invoke('hint'),
+            unlock: (pw, hint) => ipcRenderer.invoke('unlock', pw, hint),
+            reset: (code, pw, hint) => ipcRenderer.invoke('reset', code, pw, hint),
+            mail: (to, code) => ipcRenderer.invoke('mail', to, code),
+            lock: () => ipcRenderer.invoke('lock'),
             readClip: () => ipcRenderer.invoke('clip'),
             pickFolder: () => ipcRenderer.invoke('pickFolder'),
             listDir: dir => ipcRenderer.invoke('listDir', dir),
@@ -243,9 +315,32 @@ jobs:
             input { user-select:text; }
             #tabs { flex-wrap:nowrap; }
             #tabs button { flex:1 1 0; padding-left:2px; padding-right:2px; font-size:12px; }
+            #rec { position:fixed; inset:0; z-index:31; background:#ECE9D8; text-align:center; padding-top:25vh; }
+            #lock { position:fixed; inset:0; z-index:30; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:#ECE9D8; }
+            #lock input { width:260px; }
+            #lockmsg { color:#B00020; min-height:1.4em; }
           </style>
           </head>
           <body>
+          <div id="lock">
+            <h3 id="locktitle">請輸入密碼</h3>
+            <input id="old" placeholder="救援碼" hidden>
+            <input id="pw" type="password" placeholder="密碼">
+            <input id="pw2" type="password" placeholder="再輸入一次" hidden>
+            <input id="hint" maxlength="100" placeholder="密碼提示（可不填，訪客也看得到）" hidden>
+            <div id="lockmsg"></div>
+            <button id="showhint">密碼提示</button>
+            <button id="enter">主人登入</button>
+            <button id="guest">不輸入密碼，訪客使用</button>
+            <button id="forgot">忘記密碼</button>
+          </div>
+          <div id="rec" hidden>
+            <h3>請保存救援碼（只顯示這一次）</h3>
+            <p id="code" style="font-size:20px;user-select:text"></p>
+            <input id="mailto" placeholder="你的信箱">
+            <button id="send">寄到我的信箱</button>
+            <button id="done">已保存，進入</button>
+          </div>
           <div id="tabs"></div>
           <div class="bar">
             <button id="back">返回</button>
@@ -260,6 +355,7 @@ jobs:
             <input id="query" placeholder="搜尋：可拖文字或圖片到這">
             <button id="login">登入頁</button>
             <button id="paste">貼上登入連結</button>
+            <button id="lockbtn">🔒 鎖定</button>
           </div>
           <div id="marksbar">
             <button id="allmarks">📁 全部書籤 ▾</button>
@@ -285,15 +381,24 @@ jobs:
           <script>
           const views = [], tabs = [], urls = [];
           let current = 0;
+          let guest = true;
+          // 訪客的紀錄只放在記憶體，看不到也改不到主人的書籤和分頁
+          const memory = new Map();
+          const store = {
+            getItem: k => guest ? (memory.has(k) ? memory.get(k) : null) : localStorage.getItem(k),
+            setItem: (k, v) => guest ? memory.set(k, String(v)) : localStorage.setItem(k, v),
+            removeItem: k => guest ? memory.delete(k) : localStorage.removeItem(k)
+          };
           const $ = id => document.getElementById(id);
           document.title = '治喬開發APP V' + VER + '  ' + BUILD_DATE;
 
-          const load = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) || fallback; } catch (e) { return fallback; } };
-          const lists = {
-            bookmarks: load('bookmarks', []),
-            homes: load('homes', [{ name: 'Claude', url: 'https://claude.ai' }])
+          const load = (key, fallback) => { try { return JSON.parse(store.getItem(key)) || fallback; } catch (e) { return fallback; } };
+          const lists = {};
+          const loadLists = () => {
+            lists.bookmarks = load('bookmarks', []);
+            lists.homes = load('homes', [{ name: 'Claude', url: 'https://claude.ai' }]);
           };
-          const save = () => { for (const k in lists) localStorage.setItem(k, JSON.stringify(lists[k])); };
+          const save = () => { for (const k in lists) store.setItem(k, JSON.stringify(lists[k])); };
           const fix = s => /^https?:\/\//i.test(s) ? s : 'https://' + s;
           const homeUrl = () => lists.homes.length ? lists.homes[0].url : 'https://claude.ai';
 
@@ -395,7 +500,7 @@ jobs:
           const baseName = p => p.split(/[\\/]/).filter(Boolean).pop() || p;
           function label(i) {
             // 網頁分頁顯示「號碼 網站名」，避免同一網站的多個帳號分不出來
-            const site = localStorage.getItem('title' + i);
+            const site = store.getItem('title' + i);
             tabs[i].textContent = folders[i] ? baseName(folders[i]) : site ? (i + 1) + ' ' + site : '分頁' + (i + 1);
             tabs[i].title = folders[i] || site || '';
           }
@@ -405,10 +510,19 @@ jobs:
             const i = current;
             let info;
             try { info = await app.listDir(dir); }
-            catch (e) { alert('無法開啟資料夾：' + dir); return; }
+            catch (e) {
+              alert(guest ? '請先輸入密碼才能開啟資料夾' : '無法開啟資料夾：' + dir);
+              if (folders[i] === dir) {
+                folders[i] = null;
+                store.removeItem('folder' + i);
+                label(i);
+                if (i === current) show(i);
+              }
+              return;
+            }
             folders[i] = info.path;
             parents[i] = info.parent;
-            localStorage.setItem('folder' + i, info.path);
+            store.setItem('folder' + i, info.path);
             label(i);
             if (i !== current) return;
             closePanel();
@@ -432,7 +546,7 @@ jobs:
 
           function leaveFolder() {
             folders[current] = null;
-            localStorage.removeItem('folder' + current);
+            store.removeItem('folder' + current);
             label(current);
             show(current);
           }
@@ -445,17 +559,17 @@ jobs:
             $('files').classList.remove('on');
             if (!views[i]) {
               const w = document.createElement('webview');
-              w.setAttribute('partition', 'persist:account-' + i);  // 每個帳號獨立儲存
+              w.setAttribute('partition', (guest ? 'guest-account-' : 'persist:account-') + i);  // 每個帳號獨立儲存
               w.setAttribute('allowpopups', '');
-              urls[i] = localStorage.getItem('page' + i) || homeUrl();
+              urls[i] = store.getItem('page' + i) || homeUrl();
               w.src = urls[i];
               const remember = e => {
                 if (e.isMainFrame === false) return;
                 urls[i] = e.url;
-                localStorage.setItem('page' + i, e.url);
+                store.setItem('page' + i, e.url);
                 if (i === current && !folders[i]) $('url').value = e.url;
               };
-              w.addEventListener('page-title-updated', e => { localStorage.setItem('title' + i, e.title); label(i); });
+              w.addEventListener('page-title-updated', e => { store.setItem('title' + i, e.title); label(i); });
               w.addEventListener('did-navigate', remember);
               w.addEventListener('did-navigate-in-page', remember);
               w.addEventListener('ipc-message', e => { if (e.channel === 'search') app.search(...e.args); });
@@ -471,13 +585,11 @@ jobs:
             const b = button('分頁' + (i + 1), () => show(i));
             $('tabs').appendChild(b);
             tabs.push(b);
-            folders[i] = localStorage.getItem('folder' + i);
-            label(i);
           }
 
           const go = u => {
             if (folders[current]) {
-              localStorage.setItem('page' + current, u);
+              store.setItem('page' + current, u);
               if (views[current]) views[current].src = u;
               urls[current] = u;
               return leaveFolder();
@@ -551,8 +663,62 @@ jobs:
             else app.search('text', d.getData('text/plain'));
           };
 
-          draw();
-          show(0);
+          // 密碼畫面通過後才建立分頁
+          function start(asGuest) {
+            guest = asGuest;
+            $('lock').style.display = 'none';
+            $('folder').hidden = guest;
+            $('lockbtn').textContent = guest ? '🔑 主人登入' : '🔒 鎖定';
+            loadLists();
+            tabs.forEach((t, i) => { folders[i] = store.getItem('folder' + i); label(i); });
+            draw();
+            show(0);
+          }
+          let first = false;
+          app.hasPassword().then(has => {
+            first = !has;
+            if (first) { $('locktitle').textContent = '第一次使用，請設定密碼（至少 4 個字）'; $('pw2').hidden = $('hint').hidden = false; $('showhint').hidden = true; $('enter').textContent = '設定並進入'; }
+            $('pw').focus();
+          });
+          let resetting = false;
+          function welcome(code) {
+            if (!code) return start(false);
+            $('code').textContent = code;
+            $('mailto').value = localStorage.getItem('mailto') || '';
+            $('rec').hidden = false;
+          }
+          async function enter() {
+            const pw = $('pw').value;
+            if ((first || resetting) && (pw.length < 4 || pw !== $('pw2').value)) return $('lockmsg').textContent = '密碼至少 4 個字，兩次要一樣';
+            const hint = $('hint').value.trim();
+            if ((first || resetting) && hint && hint.toLowerCase().includes(pw.toLowerCase())) return $('lockmsg').textContent = '提示不能包含密碼';
+            const r = resetting ? await app.reset($('old').value, pw, hint) : await app.unlock(pw, hint);
+            if (r.ok) return welcome(r.code);
+            $('lockmsg').textContent = resetting ? '救援碼錯誤' : '密碼錯誤';
+          }
+          $('showhint').onclick = async () => { $('lockmsg').textContent = '提示：' + (await app.hint() || '沒有設定'); };
+          $('forgot').onclick = () => {
+            if (first) return;
+            resetting = true;
+            $('locktitle').textContent = '輸入救援碼和新密碼';
+            $('old').hidden = $('pw2').hidden = $('hint').hidden = false;
+            $('showhint').hidden = true;
+            $('forgot').hidden = true;
+            $('enter').textContent = '重設密碼';
+            $('old').focus();
+          };
+          $('send').onclick = () => {
+            const to = $('mailto').value.trim();
+            if (!to.includes('@')) return $('mailto').focus();
+            localStorage.setItem('mailto', to);
+            app.mail(to, $('code').textContent);
+          };
+          $('done').onclick = () => { $('rec').hidden = true; $('code').textContent = ''; start(false); };
+          $('enter').onclick = enter;
+          for (const id of ['pw', 'pw2', 'hint']) $(id).onkeydown = e => { if (e.key === 'Enter') enter(); };
+          // 第一次使用要先設定密碼，訪客也可以直接進入
+          $('guest').onclick = () => start(true);
+          $('lockbtn').onclick = () => app.lock();
           </script>
           </body>
           </html>
@@ -776,7 +942,7 @@ jobs:
           END_OF_FILE
       - name: build-exe
         run: |
-          npm install --save-dev --save-exact electron@39 electron-builder@26
+          npm install --save-dev --save-exact electron@45 electron-builder@26
           npx electron-builder --win portable --publish never
           cp dist/zhiqiao.exe "治喬視窗-V$VER.exe"
       - uses: actions/upload-artifact@v4
