@@ -312,5 +312,5 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "治喬視窗-V$VER.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: 治喬視窗
+          name: 治喬視窗-APK-V${{ env.VER }}
           path: 治喬視窗-V${{ env.VER }}.apk
