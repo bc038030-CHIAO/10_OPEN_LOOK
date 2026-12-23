@@ -215,7 +215,6 @@ jobs:
           </style>
           </head>
           <body>
-          <div id="title"></div>
           <div id="tabs"></div>
           <div class="bar">
             <button id="back">返回</button>
@@ -256,7 +255,7 @@ jobs:
           const views = [], tabs = [], urls = [];
           let current = 0;
           const $ = id => document.getElementById(id);
-          $('title').textContent = '治喬開發APP V' + VER + '  ' + BUILD_DATE;
+          document.title = '治喬開發APP V' + VER + '  ' + BUILD_DATE;
 
           const load = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) || fallback; } catch (e) { return fallback; } };
           const lists = {
@@ -733,6 +732,7 @@ jobs:
           {
             "name": "zhiqiao",
             "productName": "治喬視窗",
+            "description": "治喬開發APP V$VER $BUILD_DATE",
             "version": "2.0.$GITHUB_RUN_NUMBER",
             "main": "main.js",
             "build": {
