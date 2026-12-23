@@ -25,6 +25,33 @@ jobs:
           const { app, BrowserWindow, ipcMain, clipboard, Menu, dialog, shell } = require('electron');
           const fs = require('fs');
           const path = require('path');
+          // 可攜式：登入資料和檔案都放在 EXE 旁邊
+          const base = process.env.PORTABLE_EXECUTABLE_DIR;
+          const filesDir = base ? path.join(base, '治喬檔案') : undefined;
+          function copyDir(from, to) {
+            fs.mkdirSync(to, { recursive: true });
+            for (const x of fs.readdirSync(from, { withFileTypes: true })) {
+              if (['Cache', 'Code Cache', 'GPUCache', 'lockfile'].includes(x.name)) continue;
+              const a = path.join(from, x.name), b = path.join(to, x.name);
+              if (x.isDirectory()) copyDir(a, b);
+              else if (x.isFile()) fs.copyFileSync(a, b);
+            }
+          }
+          if (base) {
+            try {
+              const data = path.join(base, '治喬資料');
+              const old = app.getPath('userData');
+              // 第一次執行：把原本這台電腦的登入資料搬過來
+              if (!fs.existsSync(data) && fs.existsSync(old)) {
+                fs.rmSync(data + '.tmp', { recursive: true, force: true });
+                copyDir(old, data + '.tmp');
+                fs.renameSync(data + '.tmp', data);
+              }
+              fs.mkdirSync(data, { recursive: true });
+              fs.mkdirSync(filesDir, { recursive: true });
+              app.setPath('userData', data);
+            } catch (e) { console.error(e); }
+          }
 
           if (!app.requestSingleInstanceLock()) app.quit();
           let win;
@@ -45,7 +72,7 @@ jobs:
             ipcMain.handle('clip', () => clipboard.readText());
             ipcMain.on('search', (e, kind, value) => search(kind, value));
             ipcMain.handle('pickFolder', async () => {
-              const r = await dialog.showOpenDialog(win, { title: '選擇資料夾', properties: ['openDirectory'] });
+              const r = await dialog.showOpenDialog(win, { title: '選擇資料夾', defaultPath: filesDir, properties: ['openDirectory'] });
               return r.canceled ? null : r.filePaths[0];
             });
             ipcMain.handle('listDir', async (e, dir) => {
@@ -214,6 +241,8 @@ jobs:
             .item { background:#D6DFF7; border-radius:3px; }
             body { user-select:none; }
             input { user-select:text; }
+            #tabs { flex-wrap:nowrap; }
+            #tabs button { flex:1 1 0; padding-left:2px; padding-right:2px; font-size:12px; }
           </style>
           </head>
           <body>
@@ -438,7 +467,7 @@ jobs:
             $('url').value = urls[i];
           }
 
-          for (let i = 0; i < 10; i++) {
+          for (let i = 0; i < 25; i++) {
             const b = button('分頁' + (i + 1), () => show(i));
             $('tabs').appendChild(b);
             tabs.push(b);
