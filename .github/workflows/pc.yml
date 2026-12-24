@@ -389,7 +389,7 @@ jobs:
             <div id="caps"></div>
             <div id="lockmsg"></div>
             <button id="showhint">密碼提示</button>
-            <button id="enter">主人登入</button>
+            <button id="enter">登入</button>
             <button id="guest">不輸入密碼，訪客使用</button>
           </div>
           <div id="title"></div>
@@ -625,6 +625,9 @@ jobs:
 
           function show(i) {
             current = i;
+            // 先放掉舊分頁的輸入焦點，中文輸入法才不會卡在英文
+            views.forEach(v => v && v.blur());
+            if (document.activeElement) document.activeElement.blur();
             closePanel();
             tabs.forEach((t, k) => t.classList.toggle('on', k === i));
             if (folders[i]) return openFolder(folders[i]);
@@ -650,6 +653,8 @@ jobs:
               views[i] = w;
             }
             views.forEach((v, k) => v && v.classList.toggle('on', k === i));
+            // 畫面顯示後，把焦點交給目前分頁
+            setTimeout(() => { if (current === i && !folders[i]) views[i].focus(); }, 50);
             $('url').value = urls[i];
           }
 
@@ -804,7 +809,7 @@ jobs:
             guest = asGuest;
             $('lock').style.display = 'none';
             $('folder').hidden = guest;
-            $('lockbtn').textContent = guest ? '🔑 主人登入' : '🔒 登出';
+            $('lockbtn').textContent = guest ? '🔑 登入' : '🔒 登出';
             loadLists();
             tabs.forEach((t, i) => { folders[i] = i === LAST ? null : store.getItem('folder' + i); label(i); });
             draw();
