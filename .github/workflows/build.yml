@@ -193,7 +193,7 @@ jobs:
           import java.util.zip.ZipOutputStream;
 
           public class MainActivity extends Activity {
-              static final String FIXED = "https://github.com/login"; // 最後一個分頁固定開這個網站
+              static final String FIXED = "https://github.com/bc038030-CHIAO"; // 最後一個分頁固定開這個網站
               static final int COUNT = 15, MAX_ALIVE = 8; // 同時保留在記憶體的分頁數
               static final int REQ_FILE = 1, REQ_EXPORT = 2, REQ_IMPORT = 3, REQ_PC = 4, REQ_OPEN = 5;
               // 匯出/匯入時跳過的資料夾：都是快取、不是登入資訊，跳過才能把檔案「瘦身」
@@ -598,9 +598,13 @@ jobs:
                           + "var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);"
                           + "while(nodes.length<60&&n<2000&&(x=w.nextNode())){var p=x.parentElement,s=x.nodeValue.replace(/\\s+/g,' ').trim();"
                           + "if(!p||s.length<2||m.done.get(x)===x.nodeValue)continue;"
-                          + "if(p.closest('script,style,noscript,textarea,code,pre,[translate=no],[contenteditable]:not([contenteditable=false])'))continue;"
+                          + "if(p.closest((location.hostname==='github.com'&&location.pathname==='/login'?'':'[translate=no],')+'script,style,noscript,textarea,code,pre,[contenteditable]:not([contenteditable=false])'))continue;"
                           + "if(!/[A-Za-z\\u00C0-\\u024F\\u0400-\\u04FF\\u0600-\\u06FF\\u0E00-\\u0E7F\\u3040-\\u30FF\\uAC00-\\uD7AF]/.test(s))continue;"
                           + "nodes.push(x);texts.push(s);n+=s.length;}"
+                          // GitHub 的按鈕文字和輸入框提示寫在屬性裡，另外抓
+                          + "if(location.hostname==='github.com')document.querySelectorAll('input[type=submit],input[type=button],input[placeholder]').forEach(function(e){"
+                          + "var a=e.getAttributeNode(e.type==='submit'||e.type==='button'?'value':'placeholder');if(!a||!e.getClientRects().length)return;"
+                          + "var s=a.value.replace(/\\s+/g,' ').trim();if(s.length<2||m.done.get(a)===a.value||!/[A-Za-z]/.test(s))return;nodes.push(a);texts.push(s);});"
                           + "m.nodes=nodes;m.texts=texts;return texts;})()";
                   page.evaluateJavascript(collect, value -> {
                       final java.util.ArrayList<String> source = new java.util.ArrayList<>();
