@@ -55,7 +55,7 @@ jobs:
                   targetSdk 34
                   versionCode Integer.parseInt(System.getenv('CODE'))
                   versionName System.getenv('VER')
-                  resValue 'string', 'banner', "治喬視窗\u3000V${System.getenv('VER')}\u3000${System.getenv('BUILD_DATE')}"
+                  resValue 'string', 'banner', "治喬視窗\u3000V${System.getenv('VER')}\u00a0\u00a0\u00a0\u00a0\u00a0${System.getenv('BUILD_DATE')}"
               }
               signingConfigs {
                   release {
@@ -223,6 +223,9 @@ jobs:
                   LinearLayout root = new LinearLayout(this);
                   root.setOrientation(LinearLayout.VERTICAL);
                   root.setFitsSystemWindows(true);
+                  // 手機狀態列（時間、電量）用黑底，白色圖示才看得清楚
+                  getWindow().setStatusBarColor(0xFF000000);
+                  getWindow().getDecorView().setSystemUiVisibility(0);
                   root.setBackgroundColor(0xFFFFFFFF);
                   LinearLayout bar = new LinearLayout(this);
                   bar.setBaselineAligned(false);
@@ -293,6 +296,14 @@ jobs:
                   url.setImeOptions(EditorInfo.IME_ACTION_GO);
                   Button reload = new Button(this);
                   reload.setText("↻ 重整");
+                  Button print = new Button(this);
+                  print.setText("列印");
+                  print.setOnClickListener(v -> {
+                      // 交給系統列印畫面，可選印表機或另存 PDF
+                      WebView page = views.get(current);
+                      String name = "治喬視窗-" + (current + 1) + "-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmm").format(new java.util.Date());
+                      ((android.print.PrintManager) getSystemService(PRINT_SERVICE)).print(name, page.createPrintDocumentAdapter(name), null);
+                  });
                   url.setTextSize(13);
                   url.setPadding(12, 0, 12, 0);
                   Button back = new Button(this), forward = new Button(this);
@@ -304,7 +315,8 @@ jobs:
                   bar.addView(forward, new LinearLayout.LayoutParams(-2, rowH));
                   bar.addView(url, new LinearLayout.LayoutParams(0, rowH, 1));
                   bar.addView(reload, new LinearLayout.LayoutParams(-2, rowH));
-                  for (Button b : new Button[]{back, forward, reload}) {
+                  bar.addView(print, new LinearLayout.LayoutParams(-2, rowH));
+                  for (Button b : new Button[]{back, forward, reload, print}) {
                       b.setTextSize(12);
                       b.setMinHeight(0);
                       b.setMinimumHeight(0);
@@ -312,7 +324,7 @@ jobs:
                   }
                   reload.setMinWidth(0);
                   reload.setMinimumWidth(0);
-                  for (Button b : new Button[]{back, forward}) { b.setMinWidth(0); b.setMinimumWidth(0); }
+                  for (Button b : new Button[]{back, forward, print}) { b.setMinWidth(0); b.setMinimumWidth(0); }
                   box = new FrameLayout(this);
                   root.addView(title);
                   root.addView(tabs);
