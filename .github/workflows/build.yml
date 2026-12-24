@@ -336,7 +336,7 @@ jobs:
                   url.setSelectAllOnFocus(true);
                   url.setImeOptions(EditorInfo.IME_ACTION_GO);
                   Button reload = new Button(this);
-                  reload.setText("↻ 重整");
+                  reload.setText("重整");
                   Button print = new Button(this);
                   print.setText("列印");
                   print.setOnClickListener(v -> {
@@ -347,7 +347,7 @@ jobs:
                   });
                   Button translate = new Button(this);
                   translateButton = translate;
-                  translate.setText(autoTranslate ? "翻譯:開" : "翻譯:關");
+                  translate.setText("翻譯");
                   translate.setOnClickListener(v -> toggleAutoTranslate());
 
                   styleTranslate();
@@ -540,7 +540,6 @@ jobs:
               void toggleAutoTranslate() {
                   autoTranslate = !autoTranslate;
                   prefs.edit().putBoolean("autoTranslate", autoTranslate).apply();
-                  translateButton.setText(autoTranslate ? "翻譯:開" : "翻譯:關");
                   styleTranslate();
                   translateBusyUntil = 0;
                   if (autoTranslate) {
