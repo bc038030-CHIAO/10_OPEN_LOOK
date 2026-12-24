@@ -554,10 +554,11 @@ jobs:
               /* 右鍵自訂的分頁顏色（蓋過預設分組色，目前分頁仍有紅邊和粗體） */
               #tabs button.custom.custom { background:var(--c); color:var(--t); }
             #tabs button { flex:1 1 0; padding-left:2px; padding-right:2px; font-size:12px; }
-            /* 1–25 固定顯示；26–50 是第二列，滑鼠移到分頁列才顯示（浮在上面，網頁不會跳動） */
+            /* 1–25 固定顯示；26–50 是第二列，長按「最愛」10 秒顯示或隱藏（顯示時把下面往下推，按鈕不會被蓋住） */
             #tabs { position:relative; }
-            #tabs button:nth-child(n+26) { position:absolute; top:100%; width:4%; margin-top:0; border-bottom:1px solid #919B9C; z-index:15; visibility:hidden; transition:visibility 0s .4s; }
-            #tabs:hover button:nth-child(n+26) { visibility:visible; transition-delay:0s; }
+            #tabs button:nth-child(n+26) { position:absolute; top:100%; width:4%; margin-top:0; border-bottom:1px solid #919B9C; z-index:15; visibility:hidden; }
+            #tabs.more button:nth-child(n+26) { visibility:visible; }
+            #tabs.more { margin-bottom:21px; }
             /* 使用中的分頁：保留原本顏色，只加橘框 */
           #tabs button.on.on { height:20px; margin-top:0; border-top:1px solid #919B9C; font-weight:normal; box-shadow:inset 0 0 0 2px #F8B636; }
           #lock { position:fixed; inset:0; z-index:30; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:#ECE9D8; }
@@ -1070,7 +1071,14 @@ jobs:
             { name: '📂 開啟 Office 檔案…', run: () => app.openOffice() },
             { name: '🌐 網頁版 Office（在目前分頁）', url: 'https://www.office.com' }
           ]);
-          $('star').onclick = () => { if (folders[current]) return; add('bookmarks', views[current].getTitle(), urls[current]); $('star').textContent = '✅ 最愛'; setTimeout(() => $('star').textContent = '❤️ 最愛', 1000); };
+          // 「最愛」：短按加入書籤；長按 10 秒顯示／隱藏第二行分頁
+          let starTimer, starHeld = false;
+          $('star').onmousedown = e => {
+            starHeld = false;
+            if (e.button === 0) starTimer = setTimeout(() => { starHeld = true; $('tabs').classList.toggle('more'); }, 10000);
+          };
+          $('star').onmouseup = $('star').onmouseleave = () => clearTimeout(starTimer);
+          $('star').onclick = () => { if (starHeld) { starHeld = false; return; } if (folders[current]) return; add('bookmarks', views[current].getTitle(), urls[current]); $('star').textContent = '✅ 最愛'; setTimeout(() => $('star').textContent = '❤️ 最愛', 1000); };
           $('badd').onclick = () => { add('bookmarks', $('bn').value, $('bu').value); $('bn').value = $('bu').value = ''; };
           $('hadd').onclick = () => { add('homes', $('hn').value, $('hu').value); $('hn').value = $('hu').value = ''; };
           app.onBookmark(b => add('bookmarks', b.name, b.url));
