@@ -115,7 +115,6 @@ jobs:
               win.reload();
             });
             ipcMain.handle('clip', () => clipboard.readText());
-            ipcMain.on('github', () => shell.openExternal('https://github.com/login'));
             ipcMain.on('search', (e, kind, value) => search(kind, value));
             ipcMain.handle('pickFolder', async () => {
               if (!unlocked) return null;
@@ -208,7 +207,6 @@ jobs:
             unlock: (pw, hint) => ipcRenderer.invoke('unlock', pw, hint),
             lock: () => ipcRenderer.invoke('lock'),
             readClip: () => ipcRenderer.invoke('clip'),
-            openGithub: () => ipcRenderer.send('github'),
             pickFolder: () => ipcRenderer.invoke('pickFolder'),
             listDir: dir => ipcRenderer.invoke('listDir', dir),
             thumb: file => ipcRenderer.invoke('thumb', file),
@@ -357,7 +355,6 @@ jobs:
             <input id="query" placeholder="搜尋：可拖文字或圖片到這">
             <button id="login">登入頁</button>
             <button id="paste">貼上登入連結</button>
-            <button id="github">🌐 瀏覽器開 GitHub</button>
             <button id="lockbtn">🔒 鎖定</button>
           </div>
           <div id="marksbar">
@@ -638,7 +635,6 @@ jobs:
             if (m) go(m[0]);
             else alert('請先到信箱對登入按鈕按右鍵，選「複製連結」');
           };
-          $('github').onclick = () => app.openGithub();
           $('folder').onclick = async () => { const dir = await app.pickFolder(); if (dir) openFolder(dir); };
           $('toweb').onclick = leaveFolder;
           const startOffice = async name => {
