@@ -62,7 +62,7 @@ jobs:
           if (!app.requestSingleInstanceLock()) app.quit();
           let win;
           // 登入權：unlocked = 主人模式；否則是訪客
-          let unlocked = false;
+          let unlocked = true;  // 無密碼版
           const searchWins = new Set();
           const crypto = require('crypto');
           const authFile = () => path.join(app.getPath('userData'), 'auth.json');
@@ -160,6 +160,10 @@ jobs:
               if (!unlocked && !String(params.partition).startsWith('guest-')) return e.preventDefault();
               prefs.preload = path.join(__dirname, 'guest.js');
             });
+            // 網址列、搜尋框、密碼欄的右鍵選單
+            win.webContents.on('context-menu', (ev, p) => {
+              if (p.isEditable) Menu.buildFromTemplate([{ label: '剪下', role: 'cut' }, { label: '複製', role: 'copy' }, { label: '貼上', role: 'paste' }, { label: '全選', role: 'selectAll' }]).popup({ window: win });
+            });
             win.loadFile('index.html');
             app.on('second-instance', () => { win.restore(); win.focus(); });
           });
@@ -180,6 +184,9 @@ jobs:
               const url = p.linkURL || wc.getURL();
               items.push({ label: p.linkURL ? '把連結加入書籤' : '把本頁加入書籤',
                 click: () => win.webContents.send('bookmark', { url, name: p.linkText || (p.linkURL ? url : wc.getTitle()) }) });
+              if (p.linkURL) items.push({ label: '複製連結', click: () => clipboard.writeText(p.linkURL) });
+              items.push({ label: '複製本頁網址', click: () => clipboard.writeText(wc.getURL()) });
+              items.push({ type: 'separator' }, { label: '返回', enabled: wc.canGoBack(), click: () => wc.goBack() }, { label: '重新整理', click: () => wc.reload() });
               items.push({ type: 'separator' }, { label: '剪下', role: 'cut' }, { label: '複製', role: 'copy' }, { label: '貼上', role: 'paste' });
               Menu.buildFromTemplate(items).popup({ window: win });
             });
@@ -368,7 +375,7 @@ jobs:
           <script>
           const views = [], tabs = [], urls = [];
           let current = 0;
-          const LAST = 24, FIXED = 'https://github.com/';  // 最後一個分頁固定開這個網站
+          const LAST = 24, FIXED = 'https://github.com/login';  // 最後一個分頁固定開這個網站
           let guest = true;
           // 訪客的紀錄只放在記憶體，看不到也改不到主人的書籤和分頁
           const memory = new Map();
@@ -707,6 +714,9 @@ jobs:
           // 第一次使用要先設定密碼，訪客也可以直接進入
           $('guest').onclick = () => start(true);
           $('lockbtn').onclick = () => app.lock();
+          // 無密碼版：直接進入主人模式
+          start(false);
+          $('lockbtn').hidden = true;
           </script>
           </body>
           </html>
