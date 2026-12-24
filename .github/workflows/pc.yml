@@ -165,8 +165,8 @@ jobs:
             win = new BrowserWindow({
               width: 1200, height: 850, backgroundColor: '#ffffff',
               title: '治喬視窗', icon: path.join(__dirname, 'icon.png'),
-                  // 灰色條當標題列，右邊保留縮小、放大、關閉按鈕
-                  titleBarStyle: 'hidden', titleBarOverlay: { color: '#F3F3F3', symbolColor: '#000000', height: 20 },
+                  // 灰色條當標題列（高度要放得下右上角按鈕），右邊保留縮小、放大、關閉按鈕
+                  titleBarStyle: 'hidden', titleBarOverlay: { color: '#F3F3F3', symbolColor: '#000000', height: 32 },
               webPreferences: { preload: path.join(__dirname, 'preload.js'), webviewTag: true }
             });
             win.webContents.on('will-attach-webview', (e, prefs, params) => {
@@ -227,8 +227,19 @@ jobs:
               item.setSavePath(file);
             } catch (err) { file = ''; }  // 無法指定位置時，改由系統詢問存檔位置
             tell('開始下載：' + item.getFilename());
+            // 下載進度：畫面下方顯示百分比和大小，工作列圖示也顯示進度條
+            const mb = b => (b / 1048576).toFixed(1) + ' MB';
+            const bar = v => { if (win && !win.isDestroyed()) win.setProgressBar(v); };
+            item.on('updated', (ev, state) => {
+              if (state === 'interrupted') return tell('下載中斷：' + item.getFilename());
+              const got = item.getReceivedBytes(), total = item.getTotalBytes();
+              const percent = total > 0 ? Math.floor(got / total * 100) + '%（' + mb(got) + ' / ' + mb(total) + '）' : '已下載 ' + mb(got);
+              bar(total > 0 ? got / total : 2);
+              tell('下載中：' + item.getFilename() + '　' + percent);
+            });
             item.once('done', (ev, state) => {
               saving.delete(file);
+              bar(-1);
               tell(state === 'completed' ? '下載完成：' + item.getSavePath() : '下載失敗：' + item.getFilename());
             });
           }));
@@ -367,9 +378,9 @@ jobs:
             #lockmsg { color:#B00020; min-height:1.4em; }
             .file b { height:96px; line-height:96px; }
             .file img { max-width:96px; max-height:96px; vertical-align:middle; }
-            /* 標題列：和手機版一樣的綠色細條 */
+            /* 標題列 */
             #title { padding:0; font-size:12px; line-height:15px; color:#fff; font-weight:normal; text-shadow:none; background:linear-gradient(90deg,#4ADE80,#16A34A); }
-            #title { -webkit-app-region:drag; text-align:left; padding-left:28px; height:20px; line-height:20px; color:#333; background:url(icon.png) 8px center/14px no-repeat, #F3F3F3; }
+            #title { -webkit-app-region:drag; text-align:left; padding-left:28px; height:32px; flex:none; line-height:32px; color:#333; background:url(icon.png) 8px center/14px no-repeat, #F3F3F3; }
             /* 按鍵高度貼近文字 */
             button, .bar button, #marksbar button, #marksbar #chips button { height:20px; padding:0 8px; line-height:18px; font-size:12px; }
             #tabs { padding-top:3px; }
@@ -377,6 +388,13 @@ jobs:
             #tabs button.on { height:22px; padding-top:0; margin-top:-2px; }
             .bar input { height:20px; box-sizing:border-box; padding:0 5px; font-size:12px; }
             .bar, #marksbar { padding:2px 8px; }
+            /* 編輯頁和下拉選單：字體、高度比照工具列 */
+            #panel { padding:4px 8px; font-size:12px; }
+            #panel h3 { font-size:12px; margin:6px 0 4px; padding-bottom:2px; }
+            #panel .item { height:20px; margin:2px 0; padding:0 8px; }
+            #panel .add { margin-top:4px; gap:4px; }
+            #panel input { height:20px; box-sizing:border-box; padding:0 5px; font-size:12px; }
+            #menu div { padding:2px 12px; font-size:12px; line-height:18px; }
           </style>
           </head>
           <body>
@@ -403,7 +421,6 @@ jobs:
             <button id="homemenu" title="選擇首頁">▾</button>
             <input id="url">
             <button id="star" title="加入書籤（也可把連結拖到這裡）">☆</button>
-            <button id="marks">⚙ 管理</button>
             <button id="folder">📂 檔案</button>
             <button id="office">Office ▾</button>
             <input id="query" placeholder="搜尋：可拖文字或圖片到這">
@@ -769,7 +786,6 @@ jobs:
             { name: '📂 開啟 Office 檔案…', run: () => app.openOffice() },
             { name: '🌐 網頁版 Office（在目前分頁）', url: 'https://www.office.com' }
           ]);
-          $('marks').onclick = () => $('panel').classList.toggle('on');
           $('star').onclick = () => { if (folders[current]) return; add('bookmarks', views[current].getTitle(), urls[current]); $('star').textContent = '★'; setTimeout(() => $('star').textContent = '☆', 1000); };
           $('badd').onclick = () => { add('bookmarks', $('bn').value, $('bu').value); $('bn').value = $('bu').value = ''; };
           $('hadd').onclick = () => { add('homes', $('hn').value, $('hu').value); $('hn').value = $('hu').value = ''; };
@@ -783,7 +799,7 @@ jobs:
             if (/^https?:\/\//i.test(u)) add('bookmarks', '', u);
           };
           for (const el of [$('star'), $('marksbar')]) { el.ondragover = e => e.preventDefault(); el.ondrop = dropLink; }
-          $('allmarks').onclick = () => openMenu($('allmarks'), lists.bookmarks);
+          $('allmarks').onclick = () => openMenu($('allmarks'), [...lists.bookmarks, { name: '✏️ 編輯', run: () => $('panel').classList.toggle('on') }]);
           $('more').onclick = () => openMenu($('more'), hidden);
           $('homemenu').onclick = () => openMenu($('homemenu'), lists.homes);
           window.addEventListener('resize', drawBar);
