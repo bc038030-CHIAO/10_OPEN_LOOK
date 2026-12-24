@@ -206,7 +206,7 @@ jobs:
               if (p.linkURL) items.push({ label: '複製連結', click: () => clipboard.writeText(p.linkURL) });
               items.push({ label: '複製本頁網址', click: () => clipboard.writeText(wc.getURL()) });
               items.push({ type: 'separator' }, { label: '上一頁', enabled: wc.canGoBack(), click: () => wc.goBack() }, { label: '下一頁', enabled: wc.canGoForward(), click: () => wc.goForward() }, { label: '重新整理', click: () => wc.reload() });
-              items.push({ type: 'separator' }, { label: '剪下', role: 'cut' }, { label: '複製', role: 'copy' }, { label: '貼上', role: 'paste' });
+              items.push({ type: 'separator' }, { label: '剪下', role: 'cut' }, { label: '複製', role: 'copy' }, { label: '貼上', role: 'paste' }, { label: '全選', click: () => wc.selectAll() });
               Menu.buildFromTemplate(items).popup({ window: win });
             });
           });
