@@ -20,20 +20,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # 第 1 次打包 = V3.1.1，之後是 3.1.2、3.1.3…（數這個時間之後打包了幾次）
-          N=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pc.yml/runs?created=%3E%3D2026-12-24T01:11:00Z&per_page=1" --jq .total_count)
+          # 第 1 次打包 = V3.2.0，之後是 3.2.1、3.2.2…（數這個時間之後打包了幾次）
+          N=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pc.yml/runs?created=%3E%3D2026-12-24T04:43:39Z&per_page=1" --jq .total_count)
           if [ "$N" -lt 1 ]; then N=1; fi
-          echo "VER=3.1.$N" >> "$GITHUB_ENV"
+          echo "VER=3.2.$((N - 1))" >> "$GITHUB_ENV"
           echo "BUILD_DATE=$(TZ=UTC-8 date +%Y-%m-%d)" >> "$GITHUB_ENV"
       - name: create-project
         run: |
           cat > main.js <<'END_OF_FILE'
-          const { app, BrowserWindow, ipcMain, clipboard, Menu, dialog, shell, session, nativeImage } = require('electron');
+          const { app, BrowserWindow, ipcMain, clipboard, Menu, dialog, shell, session, nativeImage, ClipboardItem } = require('electron');
           const fs = require('fs');
           const path = require('path');
-          // 可攜式：登入資料和檔案都放在 EXE 旁邊
+          // User-Agent 不能含中文，否則下載伺服器會回 400 Bad Request
+          app.userAgentFallback = app.userAgentFallback.replace(/[^\x20-\x7e]+\/\S+ /g, '');
+          // 可攜式：登入資料放在 EXE 旁邊
           const base = process.env.PORTABLE_EXECUTABLE_DIR;
-          const filesDir = base ? path.join(base, '治喬檔案') : undefined;
           function copyDir(from, to) {
             fs.mkdirSync(to, { recursive: true });
             for (const x of fs.readdirSync(from, { withFileTypes: true })) {
@@ -54,7 +55,6 @@ jobs:
                 fs.renameSync(data + '.tmp', data);
               }
               fs.mkdirSync(data, { recursive: true });
-              fs.mkdirSync(filesDir, { recursive: true });
               app.setPath('userData', data);
             } catch (e) { console.error(e); }
           }
@@ -82,6 +82,71 @@ jobs:
             w.loadURL(kind === 'image' ? imageUrl(value) : textUrl(value));
           }
 
+          // ── 打包帶走：只帶登入資料、書籤、首頁，不帶快取和開過的頁面 ──
+          let secret = '';  // 本次登入的密碼，只放在記憶體
+          const seedFile = () => path.join(app.getPath('userData'), 'seed.bin');
+          const keyOf = (pw, salt) => crypto.scryptSync(pw, salt, 32);
+          function lockBox(obj, pw) {
+            const salt = crypto.randomBytes(16), iv = crypto.randomBytes(12);
+            const c = crypto.createCipheriv('aes-256-gcm', keyOf(pw, salt), iv);
+            const body = Buffer.concat([c.update(JSON.stringify(obj), 'utf8'), c.final()]);
+            return Buffer.concat([salt, iv, c.getAuthTag(), body]);
+          }
+          function openBox(buf, pw) {
+            const d = crypto.createDecipheriv('aes-256-gcm', keyOf(pw, buf.subarray(0, 16)), buf.subarray(16, 28));
+            d.setAuthTag(buf.subarray(28, 44));
+            return JSON.parse(Buffer.concat([d.update(buf.subarray(44)), d.final()]).toString('utf8'));
+          }
+          function copyLogin(from, to) {
+            if (!fs.existsSync(from)) return;
+            fs.mkdirSync(to, { recursive: true });
+            for (const x of fs.readdirSync(from, { withFileTypes: true })) {
+              if (x.name === 'LOCK') continue;
+              const a = path.join(from, x.name), b = path.join(to, x.name);
+              if (x.isDirectory()) copyLogin(a, b);
+              else if (x.isFile()) fs.copyFileSync(a, b);
+            }
+          }
+          async function packTo(parent, lists) {
+            const stamp = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+            const out = path.join(parent, '治喬攜帶版-' + stamp);
+            const data = path.join(out, '治喬資料'), src = app.getPath('userData');
+            fs.mkdirSync(data, { recursive: true });
+            const cookies = {};
+            for (let i = 0; i < 25; i++) {
+              const dir = path.join('Partitions', 'account-' + i);
+              if (!fs.existsSync(path.join(src, dir))) continue;
+              const ses = session.fromPartition('persist:account-' + i);
+              ses.flushStorageData();
+              cookies[i] = await ses.cookies.get({});
+              for (const name of ['Local Storage', 'IndexedDB']) copyLogin(path.join(src, dir, name), path.join(data, dir, name));
+            }
+            fs.copyFileSync(authFile(), path.join(data, 'auth.json'));
+            fs.writeFileSync(path.join(data, 'seed.bin'), lockBox({ cookies, lists }, secret));
+            const exe = process.env.PORTABLE_EXECUTABLE_FILE;
+            if (exe) fs.copyFileSync(exe, path.join(out, path.basename(exe)));
+            return out;
+          }
+          // 新電腦第一次登入：把帳號的 Cookie 放回去
+          async function restoreSeed(pw) {
+            if (!fs.existsSync(seedFile())) return;
+            const buf = fs.readFileSync(seedFile());
+            const seed = openBox(buf, pw);
+            for (const [i, list] of Object.entries(seed.cookies)) {
+              const ses = session.fromPartition('persist:account-' + Number(i));
+              for (const c of list) {
+                const d = { url: (c.secure ? 'https://' : 'http://') + c.domain.replace(/^\./, '') + c.path,
+                  name: c.name, value: c.value, path: c.path, secure: c.secure, httpOnly: c.httpOnly, sameSite: c.sameSite };
+                if (!c.hostOnly) d.domain = c.domain;
+                if (!c.session) d.expirationDate = c.expirationDate;
+                try { await ses.cookies.set(d); } catch (err) { console.error(err.message); }
+              }
+              await ses.cookies.flushStore();
+            }
+            pendingLists = seed.lists;
+            fs.rmSync(seedFile());
+          }
+          let pendingLists = null;
           app.whenReady().then(() => {
             Menu.setApplicationMenu(null);
             ipcMain.handle('hasPassword', () => fs.existsSync(authFile()));
@@ -93,22 +158,79 @@ jobs:
             ipcMain.handle('hint', () => { try { return readAuth().hint || ''; } catch (err) { return ''; } });
             // 提示不能包含密碼本身
             const safeHint = (h, pw) => { const t = String(h || '').trim().slice(0, 100); return t.toLowerCase().includes(pw.toLowerCase()) ? '' : t; };
-            ipcMain.handle('unlock', (e, pw, hint) => {
+            ipcMain.handle('unlock', async (e, pw, hint) => {
               if (typeof pw !== 'string') return false;
               try {
                 if (fs.existsSync(authFile())) {
                   if (!match(pw, readAuth())) return false;
                 } else {
-                  if (pw.length < 4) return false;
+                  if (pw.length < 6) return false;
                   writeAuth({ ...seal(pw), hint: safeHint(hint, pw) });
                 }
+                await restoreSeed(pw);
+                secret = pw;
                 unlocked = true;
                 return true;
               } catch (err) { return false; }
             });
+            ipcMain.handle('takeLists', () => { const l = unlocked ? pendingLists : null; if (l) pendingLists = null; return l; });
+            ipcMain.handle('pack', async (e, lists) => {
+              if (!unlocked) return;
+              const r = await dialog.showOpenDialog(win, { title: '選擇打包檔要放在哪裡（例如隨身碟）', properties: ['openDirectory', 'createDirectory'] });
+              if (r.canceled) return;
+              try {
+                const out = await packTo(r.filePaths[0], lists);
+                await dialog.showMessageBox(win, { type: 'info', title: '打包完成', message: '打包完成', buttons: ['確定'],
+                  detail: out + '\n\n整個資料夾複製到別台電腦，執行裡面的 EXE，' + '輸入同一組密碼即可。' + '\n這個資料夾等同帳號鑰匙，請勿交給別人。' });
+              } catch (err) {
+                dialog.showErrorBox('打包失敗', err.message);
+              }
+            });
+            // ── 匯入：把之前「打包帶走」出來的資料夾，匯入回目前這台電腦 ──
+            ipcMain.handle('pickImportFolder', async () => {
+              if (!unlocked) return null;
+              const r = await dialog.showOpenDialog(win, { title: '選擇要匯入的打包資料夾（治喬資料，或其外層資料夾）', properties: ['openDirectory'] });
+              if (r.canceled) return null;
+              let dir = r.filePaths[0];
+              if (!fs.existsSync(path.join(dir, 'seed.bin')) && fs.existsSync(path.join(dir, '治喬資料', 'seed.bin'))) dir = path.join(dir, '治喬資料');
+              if (!fs.existsSync(path.join(dir, 'seed.bin'))) return { error: '這個資料夾不是打包出來的治喬資料（缺少 seed.bin）' };
+              return { dir };
+            });
+            ipcMain.handle('importPack', async (e, dir, pw) => {
+              if (!unlocked) return { error: '請先登入' };
+              const dst = app.getPath('userData');
+              try {
+                const seed = openBox(fs.readFileSync(path.join(dir, 'seed.bin')), pw);
+                for (let i = 0; i < 25; i++) {
+                  const from = path.join(dir, 'Partitions', 'account-' + i);
+                  if (!fs.existsSync(from)) continue;
+                  for (const name of ['Local Storage', 'IndexedDB']) copyLogin(path.join(from, name), path.join(dst, 'Partitions', 'account-' + i, name));
+                  const ses = session.fromPartition('persist:account-' + i);
+                  for (const c of seed.cookies[i] || []) {
+                    const d = { url: (c.secure ? 'https://' : 'http://') + c.domain.replace(/^\./, '') + c.path,
+                      name: c.name, value: c.value, path: c.path, secure: c.secure, httpOnly: c.httpOnly, sameSite: c.sameSite };
+                    if (!c.hostOnly) d.domain = c.domain;
+                    if (!c.session) d.expirationDate = c.expirationDate;
+                    try { await ses.cookies.set(d); } catch (err) { console.error(err.message); }
+                  }
+                  await ses.cookies.flushStore();
+                }
+                return { ok: true, lists: seed.lists };
+              } catch (err) {
+                return { error: '匯入失敗，密碼可能不對，或檔案已毀損' };
+              }
+            });
+            // 匯入帳號資料後，重新啟動讓資料生效（分頁可能已經在用，直接複製檔案不安全）
+            ipcMain.handle('relaunch', () => { if (!unlocked) return;
+            // 攜帶版要重開原本的 EXE，不是解壓出來的暫存檔
+            const exe = process.env.PORTABLE_EXECUTABLE_FILE;
+            app.relaunch(exe ? { execPath: exe } : {});
+            app.exit();
+          });
             // 鎖定：關掉搜尋視窗、清掉訪客資料、回到密碼畫面
             ipcMain.handle('lock', async () => {
               unlocked = false;
+              secret = '';
               for (const w of searchWins) w.destroy();
               const names = ['guest-search', ...Array.from({ length: 25 }, (x, i) => 'guest-account-' + i)];
               await Promise.all(names.map(n => session.fromPartition(n).clearStorageData()));
@@ -116,21 +238,34 @@ jobs:
             });
             // 截圖：先抓整個視窗畫面，框選後複製到剪貼簿並存成 PNG
             ipcMain.handle('capture', async () => unlocked ? (await win.webContents.capturePage()).toDataURL() : '');
-            ipcMain.handle('saveShot', (e, data) => {
+            ipcMain.handle('saveShot', async (e, data) => {
               if (!unlocked) return '';
               const img = nativeImage.createFromDataURL(data);
-              clipboard.writeImage(img);
+              await clipboard.write([new ClipboardItem({ 'image/png': new Blob([img.toPNG()], { type: 'image/png' }) })]);
               const stamp = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
-              const file = path.join(filesDir || app.getPath('pictures'), '截圖-' + stamp + '.png');
+              const file = path.join(app.getPath('pictures'), '截圖-' + stamp + '.png');
               try { fs.writeFileSync(file, img.toPNG()); return file; } catch (err) { return ''; }
+            });
+            // 關於：開發者、版本、日期
+            // 關於：用小視窗顯示，右上角 X 就能關，不另外放「確定」按鈕
+            ipcMain.handle('about', (e, ver, date) => {
+              const iconData = 'data:image/png;base64,' + fs.readFileSync(path.join(__dirname, 'icon.png')).toString('base64');
+              const html = '<!DOCTYPE html><meta charset="utf-8"><body style="font-family:\'Microsoft JhengHei\',sans-serif;text-align:center;padding:10px;margin:0;background:#F3F3F3">'
+                + '<h2 style="margin:0 0 6px;font-size:15px"><img src="' + iconData + '" width="28" height="28" style="vertical-align:middle;margin-right:6px">'
+                + '治喬視窗</h2>'
+                + '<p style="margin:1px 0;font-size:12px;color:#333">版本：V' + ver + '</p>'
+                + '<p style="margin:1px 0;font-size:12px;color:#333">日期：' + date + '</p>'
+                + '<p style="margin:1px 0;font-size:12px;color:#333">開發者：治喬</p>'
+                + '<button style="margin-top:8px;font-size:12px;padding:2px 18px" onclick="window.close()">確認</button>'
+                + '</body>';
+              const w = new BrowserWindow({
+                width: 220, height: 146, useContentSize: true, resizable: false, minimizable: false, maximizable: false,
+                parent: win, modal: true, title: '關於 治喬視窗', icon: path.join(__dirname, 'icon.png')
+              });
+            w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
             });
             ipcMain.handle('clip', () => clipboard.readText());
             ipcMain.on('search', (e, kind, value) => search(kind, value));
-            ipcMain.handle('pickFolder', async () => {
-              if (!unlocked) return null;
-              const r = await dialog.showOpenDialog(win, { title: '選擇資料夾', defaultPath: filesDir, properties: ['openDirectory'] });
-              return r.canceled ? null : r.filePaths[0];
-            });
             ipcMain.handle('listDir', async (e, dir) => {
               if (!unlocked) throw new Error('locked');
               const full = path.resolve(dir);
@@ -163,8 +298,8 @@ jobs:
             win = new BrowserWindow({
               width: 1200, height: 850, backgroundColor: '#ffffff',
               title: '治喬視窗', icon: path.join(__dirname, 'icon.png'),
-                  // 灰色條當標題列，右邊保留縮小、放大、關閉按鈕
-                  titleBarStyle: 'hidden', titleBarOverlay: { color: '#F3F3F3', symbolColor: '#000000', height: 20 },
+                  // 灰色條當標題列（高度要放得下右上角按鈕），右邊保留縮小、放大、關閉按鈕
+                  titleBarStyle: 'hidden', titleBarOverlay: { color: '#F3F3F3', symbolColor: '#000000', height: 32 },
               webPreferences: { preload: path.join(__dirname, 'preload.js'), webviewTag: true }
             });
             win.webContents.on('will-attach-webview', (e, prefs, params) => {
@@ -204,10 +339,32 @@ jobs:
               if (p.linkURL) items.push({ label: '複製連結', click: () => clipboard.writeText(p.linkURL) });
               items.push({ label: '複製本頁網址', click: () => clipboard.writeText(wc.getURL()) });
               items.push({ type: 'separator' }, { label: '上一頁', enabled: wc.canGoBack(), click: () => wc.goBack() }, { label: '下一頁', enabled: wc.canGoForward(), click: () => wc.goForward() }, { label: '重新整理', click: () => wc.reload() });
-              items.push({ type: 'separator' }, { label: '剪下', role: 'cut' }, { label: '複製', role: 'copy' }, { label: '貼上', role: 'paste' });
+              items.push({ type: 'separator' }, { label: '剪下', role: 'cut' }, { label: '複製', role: 'copy' }, { label: '貼上', role: 'paste' }, { label: '全選', click: () => wc.selectAll() });
               Menu.buildFromTemplate(items).popup({ window: win });
             });
           });
+
+          // 下載：每次都詢問存檔位置，並顯示進度
+          app.on('session-created', ses => ses.on('will-download', (e, item) => {
+            const tell = text => { if (win && !win.isDestroyed()) win.webContents.send('download', text); };
+            const bar = v => { if (win && !win.isDestroyed()) win.setProgressBar(v); };
+            // 詢問視窗預設開在「下載」資料夾
+            const dir = app.getPath('downloads');
+            item.setSaveDialogOptions({ title: '另存新檔', defaultPath: path.join(dir, item.getFilename()) });
+            const mb = b => (b / 1048576).toFixed(1) + ' MB';
+            item.on('updated', (ev, state) => {
+              if (!item.getSavePath()) return;  // 還在選存檔位置
+              if (state === 'interrupted') return tell('下載中斷：' + item.getFilename());
+              const got = item.getReceivedBytes(), total = item.getTotalBytes();
+              const percent = total > 0 ? Math.floor(got / total * 100) + '%（' + mb(got) + ' / ' + mb(total) + '）' : '已下載 ' + mb(got);
+              bar(total > 0 ? got / total : 2);
+              tell('下載中：' + item.getFilename() + '　' + percent);
+            });
+            item.once('done', (ev, state) => {
+              bar(-1);
+              tell(state === 'completed' ? '下載完成：' + item.getSavePath() : (state === 'cancelled' ? '已取消下載：' : '下載失敗：') + item.getFilename());
+            });
+          }));
 
           app.on('window-all-closed', () => app.quit());
           END_OF_FILE
@@ -221,13 +378,19 @@ jobs:
             capture: () => ipcRenderer.invoke('capture'),
             saveShot: data => ipcRenderer.invoke('saveShot', data),
             readClip: () => ipcRenderer.invoke('clip'),
-            pickFolder: () => ipcRenderer.invoke('pickFolder'),
             listDir: dir => ipcRenderer.invoke('listDir', dir),
             thumb: file => ipcRenderer.invoke('thumb', file),
             openFile: file => ipcRenderer.invoke('openFile', file),
             office: name => ipcRenderer.invoke('office', name),
             openOffice: () => ipcRenderer.invoke('openOffice'),
+            pack: lists => ipcRenderer.invoke('pack', lists),
+            pickImportFolder: () => ipcRenderer.invoke('pickImportFolder'),
+            importPack: (dir, pw) => ipcRenderer.invoke('importPack', dir, pw),
+            relaunch: () => ipcRenderer.invoke('relaunch'),
+            takeLists: () => ipcRenderer.invoke('takeLists'),
+            about: (ver, date) => ipcRenderer.invoke('about', ver, date),
             search: (kind, value) => ipcRenderer.send('search', kind, value),
+            onDownload: fn => ipcRenderer.on('download', (e, text) => fn(text)),
             onBookmark: fn => ipcRenderer.on('bookmark', (e, b) => fn(b))
           });
           END_OF_FILE
@@ -333,7 +496,7 @@ jobs:
             #lock { position:fixed; inset:0; z-index:30; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:#ECE9D8; }
             #lock input { width:260px; }
             #lock { top:20px; }
-            #showhint, #enter, #guest, #hint, #login, #paste { display:none; }
+            #showhint, #guest, #hint, #login, #paste { display:none; }
             #cut { position:fixed; inset:0; z-index:40; display:none; cursor:crosshair; -webkit-app-region:no-drag; overflow:hidden; }
             #cutimg { width:100%; height:100%; display:block; }
             #sel { position:absolute; border:2px solid #316AC5; box-shadow:0 0 0 9999px rgba(0,0,0,.35); width:0; height:0; }
@@ -342,9 +505,9 @@ jobs:
             #lockmsg { color:#B00020; min-height:1.4em; }
             .file b { height:96px; line-height:96px; }
             .file img { max-width:96px; max-height:96px; vertical-align:middle; }
-            /* 標題列：和手機版一樣的綠色細條 */
+            /* 標題列 */
             #title { padding:0; font-size:12px; line-height:15px; color:#fff; font-weight:normal; text-shadow:none; background:linear-gradient(90deg,#4ADE80,#16A34A); }
-            #title { -webkit-app-region:drag; text-align:left; padding-left:28px; height:20px; line-height:20px; color:#333; background:url(icon.png) 8px center/14px no-repeat, #F3F3F3; }
+            #title { -webkit-app-region:drag; text-align:left; padding-left:28px; height:32px; flex:none; line-height:32px; color:#333; background:url(icon.png) 8px center/14px no-repeat, #F3F3F3; }
             /* 按鍵高度貼近文字 */
             button, .bar button, #marksbar button, #marksbar #chips button { height:20px; padding:0 8px; line-height:18px; font-size:12px; }
             #tabs { padding-top:3px; }
@@ -352,6 +515,13 @@ jobs:
             #tabs button.on { height:22px; padding-top:0; margin-top:-2px; }
             .bar input { height:20px; box-sizing:border-box; padding:0 5px; font-size:12px; }
             .bar, #marksbar { padding:2px 8px; }
+            /* 編輯頁和下拉選單：字體、高度比照工具列 */
+            #panel { padding:4px 8px; font-size:12px; }
+            #panel h3 { font-size:12px; margin:6px 0 4px; padding-bottom:2px; }
+            #panel .item { height:20px; margin:2px 0; padding:0 8px; }
+            #panel .add { margin-top:4px; gap:4px; }
+            #panel input { height:20px; box-sizing:border-box; padding:0 5px; font-size:12px; }
+            #menu div { padding:2px 12px; font-size:12px; line-height:18px; }
           </style>
           </head>
           <body>
@@ -364,7 +534,7 @@ jobs:
             <div id="caps"></div>
             <div id="lockmsg"></div>
             <button id="showhint">密碼提示</button>
-            <button id="enter">主人登入</button>
+            <button id="enter">登入</button>
             <button id="guest">不輸入密碼，訪客使用</button>
           </div>
           <div id="title"></div>
@@ -378,14 +548,13 @@ jobs:
             <button id="homemenu" title="選擇首頁">▾</button>
             <input id="url">
             <button id="star" title="加入書籤（也可把連結拖到這裡）">☆</button>
-            <button id="marks">⚙ 管理</button>
-            <button id="folder">📂 檔案</button>
             <button id="office">Office ▾</button>
             <input id="query" placeholder="搜尋：可拖文字或圖片到這">
             <button id="login">登入頁</button>
             <button id="paste">貼上登入連結</button>
             <button id="shot">✂ 截圖</button>
             <button id="lockbtn">🔒 登出</button>
+            <button id="aboutbtn">ℹ️ 關於</button>
           </div>
           <div id="marksbar">
             <div id="chips"></div>
@@ -393,6 +562,14 @@ jobs:
           </div>
           <div id="cut"><img id="cutimg" draggable="false"><div id="sel"></div></div>
           <div id="toast"></div>
+          <dialog id="ask">
+            <form method="dialog">
+              <p>請輸入這份打包資料原本設定的密碼：</p>
+              <input id="askpw" type="password">
+              <button value="ok">確定</button>
+              <button type="button" id="askno">取消</button>
+            </form>
+          </dialog>
           <div id="menu"></div>
           <div id="box">
             <div id="files">
@@ -423,7 +600,7 @@ jobs:
           };
           const $ = id => document.getElementById(id);
           document.title = '治喬視窗';
-          $('title').textContent = '治喬視窗\u3000V' + VER + '\u3000' + BUILD_DATE;
+          $('title').textContent = '治喬視窗';
 
           const load = (key, fallback) => { try { return JSON.parse(store.getItem(key)) || fallback; } catch (e) { return fallback; } };
           const lists = {};
@@ -439,7 +616,8 @@ jobs:
             url = url.trim();
             if (!url) return;
             url = fix(url);
-            if (!lists[key].some(x => x.url === url)) lists[key].push({ name: name.trim() || url, url });
+            if (lists[key].some(x => x.url === url)) return toast('這個網址已經在清單裡');
+            lists[key].push({ name: name.trim() || url, url });
             save(); draw();
           }
 
@@ -599,6 +777,9 @@ jobs:
 
           function show(i) {
             current = i;
+            // 先放掉舊分頁的輸入焦點，中文輸入法才不會卡在英文
+            views.forEach(v => v && v.blur());
+            if (document.activeElement) document.activeElement.blur();
             closePanel();
             tabs.forEach((t, k) => t.classList.toggle('on', k === i));
             if (folders[i]) return openFolder(folders[i]);
@@ -615,7 +796,6 @@ jobs:
                 store.setItem('page' + i, e.url);
                 if (i === current && !folders[i]) $('url').value = e.url;
               };
-              w.addEventListener('page-title-updated', e => { store.setItem('title' + i, e.title); label(i); });
               w.addEventListener('did-navigate', remember);
               w.addEventListener('did-navigate-in-page', remember);
               w.addEventListener('ipc-message', e => { if (e.channel === 'search') app.search(...e.args); });
@@ -624,6 +804,8 @@ jobs:
               views[i] = w;
             }
             views.forEach((v, k) => v && v.classList.toggle('on', k === i));
+            // 畫面顯示後，把焦點交給目前分頁
+            setTimeout(() => { if (current === i && !folders[i]) views[i].focus(); }, 50);
             $('url').value = urls[i];
           }
 
@@ -660,7 +842,33 @@ jobs:
           };
           $('forward').onclick = () => { if (!folders[current] && views[current].canGoForward()) views[current].goForward(); };
           $('reload').onclick = () => folders[current] ? openFolder(folders[current]) : views[current].reload();
-          $('home').onclick = () => { closePanel(); go(current === LAST ? FIXED : homeUrl()); };
+          // 首頁按鈕：按一下回首頁；長按把目前網頁設為首頁
+          let pressTimer, longPressed = false;
+          function askSetHome() {
+            longPressed = true;
+            if (folders[current]) return toast('資料夾不能設為首頁');
+            const url = urls[current];
+            if (!/^https?:\/\//i.test(url)) return;
+            if (!confirm('是否設為首頁？\n' + url)) return;
+            const n = lists.homes.findIndex(x => x.url === url);
+            if (n >= 0) move('homes', n, 0);
+            else {
+              let name = '';
+              try { name = views[current].getTitle(); } catch (e) {}
+              lists.homes.unshift({ name: name || url, url });
+              save(); draw();
+            }
+            toast('已設為首頁');
+          }
+          $('home').onmousedown = e => {
+            longPressed = false;
+            if (e.button === 0) pressTimer = setTimeout(askSetHome, 5000);
+          };
+          $('home').onmouseup = $('home').onmouseleave = () => clearTimeout(pressTimer);
+          $('home').onclick = () => {
+            if (longPressed) { longPressed = false; return; }
+            closePanel(); go(current === LAST ? FIXED : homeUrl());
+          };
           $('login').onclick = () => { closePanel(); go('https://claude.ai/login'); };
           $('paste').onclick = async () => {
             const m = (await app.readClip()).match(/https:\/\/[^\s<>]+/);
@@ -700,7 +908,6 @@ jobs:
           };
           $('cut').oncontextmenu = e => { e.preventDefault(); endCut(); };
           document.addEventListener('keydown', e => { if (e.key === 'Escape') endCut(); });
-          $('folder').onclick = async () => { const dir = await app.pickFolder(); if (dir) openFolder(dir); };
           $('toweb').onclick = leaveFolder;
           const startOffice = async name => {
             if (!await app.office(name)) alert('打不開，請確認這台電腦有安裝 Microsoft Office');
@@ -712,11 +919,11 @@ jobs:
             { name: '📂 開啟 Office 檔案…', run: () => app.openOffice() },
             { name: '🌐 網頁版 Office（在目前分頁）', url: 'https://www.office.com' }
           ]);
-          $('marks').onclick = () => $('panel').classList.toggle('on');
           $('star').onclick = () => { if (folders[current]) return; add('bookmarks', views[current].getTitle(), urls[current]); $('star').textContent = '★'; setTimeout(() => $('star').textContent = '☆', 1000); };
           $('badd').onclick = () => { add('bookmarks', $('bn').value, $('bu').value); $('bn').value = $('bu').value = ''; };
           $('hadd').onclick = () => { add('homes', $('hn').value, $('hu').value); $('hn').value = $('hu').value = ''; };
           app.onBookmark(b => add('bookmarks', b.name, b.url));
+          app.onDownload(toast);
 
           // 把連結拖到 ☆ 或書籤列加入書籤
           const dropLink = e => {
@@ -725,11 +932,33 @@ jobs:
             if (/^https?:\/\//i.test(u)) add('bookmarks', '', u);
           };
           for (const el of [$('star'), $('marksbar')]) { el.ondragover = e => e.preventDefault(); el.ondrop = dropLink; }
-          $('allmarks').onclick = () => openMenu($('allmarks'), lists.bookmarks);
+          // 匯入之前打包出來的帳號資料（「打包帶走」）
+          const askPw = () => new Promise(done => {
+            const d = $('ask');
+            $('askpw').value = '';
+            d.returnValue = '';
+            d.onclose = () => done(d.returnValue === 'ok' ? $('askpw').value : null);
+            d.showModal();
+          });
+          $('askno').onclick = () => $('ask').close();
+          async function importPack() {
+            const picked = await app.pickImportFolder();
+            if (!picked) return;
+            if (picked.error) return alert(picked.error);
+            const pw = await askPw();
+            if (pw === null) return;
+            const res = await app.importPack(picked.dir, pw);
+            if (res.error) return alert(res.error);
+            if (res.lists) { for (const k in res.lists) store.setItem(k, JSON.stringify(res.lists[k])); loadLists(); draw(); }
+            alert('匯入完成，程式將重新啟動讓帳號資料生效。');
+            app.relaunch();
+          }
+          $('allmarks').onclick = () => openMenu($('allmarks'), [...lists.bookmarks, { name: '✏️ 編輯', run: () => $('panel').classList.toggle('on') }]);
+          $('aboutbtn').onclick = () => openMenu($('aboutbtn'), [...(guest ? [] : [{ name: '📦 打包帶走', run: () => app.pack(lists) }, { name: '📥 匯入帳號', run: importPack }]), { name: 'ℹ️ 版本資訊', run: () => app.about(VER, BUILD_DATE) }]);
           $('more').onclick = () => openMenu($('more'), hidden);
           $('homemenu').onclick = () => openMenu($('homemenu'), lists.homes);
           window.addEventListener('resize', drawBar);
-          document.addEventListener('mousedown', e => { if (!e.target.closest('#menu, #allmarks, #more, #homemenu, #office')) closeMenu(); });
+          document.addEventListener('mousedown', e => { if (!e.target.closest('#menu, #aboutbtn, #allmarks, #more, #homemenu, #office')) closeMenu(); });
           document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
 
           // 搜尋框：打字按 Enter，或把文字、圖片拖進來
@@ -747,11 +976,13 @@ jobs:
           };
 
           // 密碼畫面通過後才建立分頁
-          function start(asGuest) {
+          async function start(asGuest) {
             guest = asGuest;
             $('lock').style.display = 'none';
-            $('folder').hidden = guest;
-            $('lockbtn').textContent = guest ? '🔑 主人登入' : '🔒 登出';
+            $('lockbtn').textContent = guest ? '🔑 登入' : '🔒 登出';
+            // 剛搬到新電腦：放回書籤和首頁
+            const moved = guest ? null : await app.takeLists();
+            if (moved) for (const k in moved) store.setItem(k, JSON.stringify(moved[k]));
             loadLists();
             tabs.forEach((t, i) => { folders[i] = i === LAST ? null : store.getItem('folder' + i); label(i); });
             draw();
@@ -760,12 +991,12 @@ jobs:
           let first = false;
           app.hasPassword().then(has => {
             first = !has;
-            if (first) { $('locktitle').textContent = '第一次使用，請設定密碼（至少 4 個字）'; $('pw2').hidden = $('hint').hidden = false; $('showhint').hidden = true; $('enter').textContent = '設定並進入'; }
+            if (first) { $('locktitle').textContent = '第一次使用，請設定密碼（至少 6 個字）'; $('pw2').hidden = $('hint').hidden = false; $('showhint').hidden = true; $('enter').textContent = '設定並進入'; }
             $('pw').focus();
           });
           async function enter() {
             const pw = $('pw').value;
-            if (first && (pw.length < 4 || pw !== $('pw2').value)) return $('lockmsg').textContent = '密碼至少 4 個字，兩次要一樣';
+            if (first && (pw.length < 6 || pw !== $('pw2').value)) return $('lockmsg').textContent = '密碼至少 6 個字，兩次要一樣';
             const hint = $('hint').value.trim();
             if (first && hint && hint.toLowerCase().includes(pw.toLowerCase())) return $('lockmsg').textContent = '提示不能包含密碼';
             if (await app.unlock(pw, hint)) return start(false);
@@ -777,9 +1008,11 @@ jobs:
             $('eye').textContent = show ? '🙈 隱藏密碼' : '👁 顯示密碼';
             $('pw').focus();
           };
-          for (const type of ['keydown', 'keyup']) $('lock').addEventListener(type, e => {
-            if (e.getModifierState) $('caps').textContent = e.getModifierState('CapsLock') ? '⚠ Caps Lock 開著（目前是大寫）' : '';
+          for (const type of ['keydown', 'keyup', 'mousedown', 'mousemove']) $('lock').addEventListener(type, e => {
+            if (e.getModifierState) $('caps').textContent = e.getModifierState('CapsLock') ? '⚠ 目前是大寫（Caps Lock 開著）' : '目前是小寫';
           });
+          // 顯示密碼時輸入法可能變回中文，提醒切換
+          $('lock').addEventListener('compositionstart', e => { if (e.target.id !== 'hint') $('lockmsg').textContent = '目前是中文輸入，請按 Shift 切換成英文'; });
           $('showhint').onclick = async () => { $('lockmsg').textContent = '提示：' + (await app.hint() || '沒有設定'); };
           $('enter').onclick = enter;
           for (const id of ['pw', 'pw2', 'hint']) $(id).onkeydown = e => { if (e.key === 'Enter') enter(); };
@@ -996,11 +1229,13 @@ jobs:
           {
             "name": "zhiqiao",
             "productName": "治喬視窗",
-            "description": "治喬視窗 V$VER $BUILD_DATE",
+            "description": "治喬視窗",
+            "author": "治喬",
             "version": "$VER",
             "main": "main.js",
             "build": {
               "appId": "local.multi.pc",
+              "copyright": "Copyright © ${BUILD_DATE%%-*} 治喬",
               "files": ["main.js", "preload.js", "guest.js", "index.html", "ver.js", "icon.png"],
               "win": { "target": "portable", "icon": "icon.png" },
               "portable": { "artifactName": "zhiqiao.exe" }
