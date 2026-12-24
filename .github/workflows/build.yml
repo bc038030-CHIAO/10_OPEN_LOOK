@@ -73,6 +73,7 @@ jobs:
           cat > app/src/main/AndroidManifest.xml <<'END_OF_FILE'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
             <application android:icon="@drawable/ic" android:label="治喬視窗" android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
               <activity android:name=".MainActivity" android:exported="true"
                   android:configChanges="orientation|screenSize|keyboardHidden">
@@ -207,6 +208,15 @@ jobs:
               SharedPreferences prefs;
               int current = 0;
               android.webkit.ValueCallback<android.net.Uri[]> fileCallback;
+              WebView blobWaiting; // 正在等哪個分頁把 blob 檔案交出來
+              // 記住網頁產生的 blob 檔案和檔名，下載時才拿得到
+              static final String BLOB_HOOK = "(function(){if(window.__zq)return;var m=new Map();var z=window.__zq={map:m,name:''};"
+                      + "var make=URL.createObjectURL.bind(URL);"
+                      + "URL.createObjectURL=function(o){var u=make(o);if(o instanceof Blob){m.set(u,o);if(m.size>20)m.delete(m.keys().next().value);}return u;};"
+                      + "function note(a){if(a&&a.download)z.name=a.download;}"
+                      + "document.addEventListener('click',function(e){note(e.target&&e.target.closest&&e.target.closest('a[download]'));},true);"
+                      + "var click=HTMLAnchorElement.prototype.click;"
+                      + "HTMLAnchorElement.prototype.click=function(){note(this);return click.call(this);};})();";
 
               @Override protected void onCreate(Bundle state) {
                   super.onCreate(state);
@@ -367,6 +377,7 @@ jobs:
                       WebSettings s = w.getSettings();
                       s.setJavaScriptEnabled(true);
                       s.setDomStorageEnabled(true);
+                      setupDownload(w);
                       w.setWebViewClient(new WebViewClient() {
                           @Override public void doUpdateVisitedHistory(WebView v, String u, boolean reloaded) {
                               prefs.edit().putString("page" + i, u).apply();
@@ -401,6 +412,113 @@ jobs:
                   }
                   for (WebView v : views.values()) v.setVisibility(v == w ? View.VISIBLE : View.GONE);
                   url.setText(prefs.getString("page" + i, "https://claude.ai"));
+              }
+
+              // ── 下載：一般網址交給系統下載器；blob / data 由 App 自己存檔 ──
+              void setupDownload(WebView w) {
+                  final boolean blobOk = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+                          && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
+                  if (blobOk) {
+                      Set<String> any = java.util.Collections.singleton("*");
+                      WebViewCompat.addWebMessageListener(w, "zqDownload", any, (view, message, origin, mainFrame, reply) -> {
+                          if (view != blobWaiting) return; // 只收使用者剛按下載的那一次
+                          blobWaiting = null;
+                          try {
+                              org.json.JSONObject o = new org.json.JSONObject(message.getData());
+                              saveDataUrl(o.getString("data"), o.optString("name"));
+                          } catch (Exception e) {
+                              Toast.makeText(this, "下載失敗：讀不到這個檔案", Toast.LENGTH_LONG).show();
+                          }
+                      });
+                      WebViewCompat.addDocumentStartJavaScript(w, BLOB_HOOK, any);
+                  }
+                  w.setDownloadListener((link, agent, disposition, mime, length) -> {
+                      if (android.os.Build.VERSION.SDK_INT < 29 && checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE")
+                              != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                          requestPermissions(new String[]{"android.permission.WRITE_EXTERNAL_STORAGE"}, 9);
+                          Toast.makeText(this, "允許權限後，請再按一次下載", Toast.LENGTH_LONG).show();
+                          return;
+                      }
+                      if (link.startsWith("blob:")) {
+                          if (!blobOk) {
+                              Toast.makeText(this, "請先更新 Android System WebView 才能下載這種檔案", Toast.LENGTH_LONG).show();
+                              return;
+                          }
+                          blobWaiting = w;
+                          w.evaluateJavascript("(function(u){var z=window.__zq,b=z&&z.map.get(u),n=z?z.name:'';if(z)z.name='';"
+                                  + "if(!b){zqDownload.postMessage('ERR');return;}var r=new FileReader();"
+                                  + "r.onload=function(){zqDownload.postMessage(JSON.stringify({name:n,data:r.result}));};"
+                                  + "r.readAsDataURL(b);})(" + org.json.JSONObject.quote(link) + ")", null);
+                      } else if (link.startsWith("data:")) {
+                          w.evaluateJavascript("(function(){var z=window.__zq,n=z?z.name:'';if(z)z.name='';return n;})()", value -> {
+                              String name = "";
+                              try { name = String.valueOf(new org.json.JSONTokener(value).nextValue()); } catch (Exception e) { }
+                              saveDataUrl(link, name.equals("null") ? "" : name);
+                          });
+                      } else {
+                          try {
+                              String name = android.webkit.URLUtil.guessFileName(link, disposition, mime);
+                              // 中文檔名通常放在 filename*=UTF-8'' 後面
+                              java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)filename\\*=UTF-8''([^;]+)")
+                                      .matcher(disposition == null ? "" : disposition);
+                              if (m.find()) name = safeName(android.net.Uri.decode(m.group(1).trim()));
+                              android.app.DownloadManager.Request r = new android.app.DownloadManager.Request(android.net.Uri.parse(link));
+                              // 用這個分頁自己的 Cookie，需要登入的檔案才抓得到
+                              String cookie = WebViewCompat.getProfile(w).getCookieManager().getCookie(link);
+                              if (cookie != null) r.addRequestHeader("Cookie", cookie);
+                              r.addRequestHeader("User-Agent", agent);
+                              r.setMimeType(mime);
+                              r.setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                              r.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, name);
+                              ((android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+                              Toast.makeText(this, "開始下載：" + name, Toast.LENGTH_SHORT).show();
+                          } catch (Exception e) {
+                              Toast.makeText(this, "下載失敗：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                          }
+                      }
+                  });
+              }
+
+              String safeName(String name) {
+                  return name.replaceAll("[\\\\/:*?\"<>|\\x00-\\x1f]", "_");
+              }
+
+              void saveDataUrl(String dataUrl, String name) {
+                  try {
+                      int comma = dataUrl.indexOf(',');
+                      String head = dataUrl.substring(5, comma), body = dataUrl.substring(comma + 1);
+                      String mime = head.split(";", 2)[0];
+                      if (mime.isEmpty()) mime = "application/octet-stream";
+                      byte[] bytes = head.endsWith(";base64")
+                              ? android.util.Base64.decode(body, android.util.Base64.DEFAULT)
+                              : android.net.Uri.decode(body).getBytes("UTF-8");
+                      String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss").format(new java.util.Date());
+                      if (name.isEmpty()) {
+                          String ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime);
+                          name = "下載-" + stamp + (ext == null ? "" : "." + ext);
+                      }
+                      name = safeName(name);
+                      if (android.os.Build.VERSION.SDK_INT >= 29) {
+                          android.content.ContentValues values = new android.content.ContentValues();
+                          values.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+                          values.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime);
+                          android.net.Uri target = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                          try (OutputStream out = getContentResolver().openOutputStream(target)) {
+                              out.write(bytes);
+                          }
+                      } else {
+                          File dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
+                          dir.mkdirs();
+                          File file = new File(dir, name);
+                          if (file.exists()) file = new File(dir, stamp + "-" + name);
+                          try (FileOutputStream out = new FileOutputStream(file)) {
+                              out.write(bytes);
+                          }
+                      }
+                      Toast.makeText(this, "已存到「下載」資料夾：" + name, Toast.LENGTH_LONG).show();
+                  } catch (Exception e) {
+                      Toast.makeText(this, "下載失敗：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                  }
               }
 
               // 選完檔案交回網頁；取消時也要回傳 null，否則下次點上傳會沒反應
