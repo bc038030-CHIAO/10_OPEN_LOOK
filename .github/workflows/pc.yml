@@ -123,7 +123,7 @@ jobs:
             const data = path.join(out, '治喬資料'), src = app.getPath('userData');
             fs.mkdirSync(data, { recursive: true });
             const cookies = {};
-            for (let i = 0; i < 25; i++) {
+            for (let i = 0; i < 50; i++) {
               const dir = path.join('Partitions', 'account-' + i);
               if (!fs.existsSync(path.join(src, dir))) continue;
               const ses = session.fromPartition('persist:account-' + i);
@@ -231,7 +231,7 @@ jobs:
               const dst = app.getPath('userData');
               try {
                 const seed = openBox(fs.readFileSync(seedIn(dir)), pw);
-                for (let i = 0; i < 25; i++) {
+                for (let i = 0; i < 50; i++) {
                   const from = path.join(dir, 'Partitions', 'account-' + i);
                   if (!fs.existsSync(from)) continue;
                   for (const name of ['Local Storage', 'IndexedDB']) copyLogin(path.join(from, name), path.join(dst, 'Partitions', 'account-' + i, name));
@@ -262,7 +262,7 @@ jobs:
               unlocked = false;
               secret = '';
               for (const w of searchWins) w.destroy();
-              const names = ['guest-search', ...Array.from({ length: 25 }, (x, i) => 'guest-account-' + i)];
+              const names = ['guest-search', ...Array.from({ length: 50 }, (x, i) => 'guest-account-' + i)];
               await Promise.all(names.map(n => session.fromPartition(n).clearStorageData()));
               win.reload();
             });
@@ -535,6 +535,9 @@ jobs:
             body { user-select:none; }
             input { user-select:text; }
             #tabs { flex-wrap:nowrap; }
+            /* 50 個分頁排成同一排 */
+            #tabs { gap:1px; }
+            #tabs button { font-size:11px; padding:0; text-overflow:clip; }
             #tabs button { flex:1 1 0; padding-left:2px; padding-right:2px; font-size:12px; }
             #lock { position:fixed; inset:0; z-index:30; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:#ECE9D8; }
             #lock input { width:260px; }
@@ -635,7 +638,7 @@ jobs:
           <script>
           const views = [], tabs = [], urls = [];
           let current = 0;
-          const LAST = 24, FIXED = 'https://github.com/login';  // 最後一個分頁固定開這個網站
+          const LAST = 24, FIXED = 'https://github.com/login';  // 第 25 個分頁固定開這個網站（位置不動，才不會掉登入）
           let guest = true;
           // 訪客的紀錄只放在記憶體，看不到也改不到主人的書籤和分頁
           const memory = new Map();
@@ -759,8 +762,8 @@ jobs:
           function label(i) {
             // 網頁分頁顯示「號碼 網站名」，避免同一網站的多個帳號分不出來
             const site = store.getItem('title' + i);
-            tabs[i].textContent = folders[i] ? baseName(folders[i]) : site ? (i + 1) + ' ' + site : '分頁' + (i + 1);
-            tabs[i].title = folders[i] || site || '';
+            tabs[i].textContent = folders[i] ? baseName(folders[i]) : site ? (i + 1) + ' ' + site : String(i + 1);
+            tabs[i].title = folders[i] || site || '分頁' + (i + 1);
           }
 
           // 捲到看得見時才產生縮圖，大資料夾才不會卡
@@ -856,7 +859,7 @@ jobs:
             $('url').value = urls[i];
           }
 
-          for (let i = 0; i < 25; i++) {
+          for (let i = 0; i < 50; i++) {
             const b = button('分頁' + (i + 1), () => {
               if (i === LAST && current === i && views[i] && !folders[i]) views[i].loadURL(FIXED);  // 再按一次回到固定網站
               show(i);
