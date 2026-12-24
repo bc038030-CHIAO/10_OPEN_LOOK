@@ -439,7 +439,8 @@ jobs:
             url = url.trim();
             if (!url) return;
             url = fix(url);
-            if (!lists[key].some(x => x.url === url)) lists[key].push({ name: name.trim() || url, url });
+            if (lists[key].some(x => x.url === url)) return toast('這個網址已經在清單裡');
+            lists[key].push({ name: name.trim() || url, url });
             save(); draw();
           }
 
@@ -660,7 +661,33 @@ jobs:
           };
           $('forward').onclick = () => { if (!folders[current] && views[current].canGoForward()) views[current].goForward(); };
           $('reload').onclick = () => folders[current] ? openFolder(folders[current]) : views[current].reload();
-          $('home').onclick = () => { closePanel(); go(current === LAST ? FIXED : homeUrl()); };
+          // 首頁按鈕：按一下回首頁；長按把目前網頁設為首頁
+          let pressTimer, longPressed = false;
+          function askSetHome() {
+            longPressed = true;
+            if (folders[current]) return toast('資料夾不能設為首頁');
+            const url = urls[current];
+            if (!/^https?:\/\//i.test(url)) return;
+            if (!confirm('是否設為首頁？\n' + url)) return;
+            const n = lists.homes.findIndex(x => x.url === url);
+            if (n >= 0) move('homes', n, 0);
+            else {
+              let name = '';
+              try { name = views[current].getTitle(); } catch (e) {}
+              lists.homes.unshift({ name: name || url, url });
+              save(); draw();
+            }
+            toast('已設為首頁');
+          }
+          $('home').onmousedown = e => {
+            longPressed = false;
+            if (e.button === 0) pressTimer = setTimeout(askSetHome, 5000);
+          };
+          $('home').onmouseup = $('home').onmouseleave = () => clearTimeout(pressTimer);
+          $('home').onclick = () => {
+            if (longPressed) { longPressed = false; return; }
+            closePanel(); go(current === LAST ? FIXED : homeUrl());
+          };
           $('login').onclick = () => { closePanel(); go('https://claude.ai/login'); };
           $('paste').onclick = async () => {
             const m = (await app.readClip()).match(/https:\/\/[^\s<>]+/);
