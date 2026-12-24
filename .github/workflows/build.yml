@@ -21,10 +21,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # 第 1 次打包 = V3.1.1，之後是 3.1.2、3.1.3…（數這個時間之後打包了幾次）
-          N=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?created=%3E%3D2026-12-24T01:11:00Z&per_page=1" --jq .total_count)
+          # 第 1 次打包 = V3.2.0，之後是 3.2.1、3.2.2…（數這個時間之後打包了幾次）
+          N=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?created=%3E%3D2026-12-24T23:59:00Z&per_page=1" --jq .total_count)
           if [ "$N" -lt 1 ]; then N=1; fi
-          echo "VER=3.1.$N" >> "$GITHUB_ENV"
+          echo "VER=3.2.$((N-1))" >> "$GITHUB_ENV"
           # CODE 是手機判斷新舊用的內部編號，只能越來越大
           CODE=$(( 200 + GITHUB_RUN_NUMBER ))
           echo "CODE=$CODE" >> "$GITHUB_ENV"
@@ -99,11 +99,30 @@ jobs:
           import androidx.webkit.ProfileStore;
           import androidx.webkit.WebViewCompat;
           import androidx.webkit.WebViewFeature;
+          import java.io.File;
+          import java.io.FileInputStream;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.util.Arrays;
+          import java.util.HashSet;
           import java.util.LinkedHashMap;
+          import java.util.Set;
+          import java.util.zip.ZipEntry;
+          import java.util.zip.ZipInputStream;
+          import java.util.zip.ZipOutputStream;
 
           public class MainActivity extends Activity {
               static final String FIXED = "https://github.com/login"; // 最後一個分頁固定開這個網站
               static final int COUNT = 15, MAX_ALIVE = 8; // 同時保留在記憶體的分頁數
+              static final int REQ_FILE = 1, REQ_EXPORT = 2, REQ_IMPORT = 3;
+              // 匯出/匯入時跳過的資料夾：都是快取、不是登入資訊，跳過才能把檔案「瘦身」
+              static final Set<String> SKIP_DIRS = new HashSet<>(Arrays.asList(
+                      "Cache", "GPUCache", "Code Cache", "ShaderCache", "GrShaderCache",
+                      "Crashpad", "VideoDecodeStats", "shared_proto_db", "BudgetDatabase",
+                      "blob_storage", "GCM Store", "Platform Notifications", "Download Service",
+                      "Service Worker", "CacheStorage", "File System",
+                      "Site Characteristics Database", "heavy_ad_intervention"));
               final LinkedHashMap<Integer, WebView> views = new LinkedHashMap<>(16, 0.75f, true);
               FrameLayout box;
               EditText url;
@@ -113,6 +132,7 @@ jobs:
 
               @Override protected void onCreate(Bundle state) {
                   super.onCreate(state);
+                  applyImportIfStaged(); // 必須在任何 WebView 相關程式碼之前執行，確保還沒載入舊的設定檔資料
                   if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
                       TextView t = new TextView(this);
                       t.setText("請到 Play 商店更新「Android System WebView」和 Chrome 後再開啟。");
@@ -137,6 +157,30 @@ jobs:
                   title.setPadding(0, 0, 0, 0);
                   title.setIncludeFontPadding(false);
                   title.setGravity(android.view.Gravity.CENTER);
+                  title.setOnLongClickListener(v -> {
+                      PopupMenu menu = new PopupMenu(this, title);
+                      menu.getMenu().add("打包");
+                      menu.getMenu().add("還原帳號登入");
+                      menu.setOnMenuItemClickListener(item -> {
+                          String t = item.getTitle().toString();
+                          if (t.startsWith("打包")) {
+                              android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT);
+                              i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+                              i.setType("application/zip");
+                              i.putExtra(android.content.Intent.EXTRA_TITLE,
+                                      "帳號登入-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmm").format(new java.util.Date()) + ".zip");
+                              startActivityForResult(i, REQ_EXPORT);
+                          } else {
+                              android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
+                              i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+                              i.setType("application/zip");
+                              startActivityForResult(i, REQ_IMPORT);
+                          }
+                          return true;
+                      });
+                      menu.show();
+                      return true;
+                  });
                   LinearLayout tabs = new LinearLayout(this);
                   Button[] tab = new Button[COUNT];
                   for (int i = 0; i < COUNT; i++) {
@@ -255,7 +299,7 @@ jobs:
                               pickFile.putExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE,
                                       params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
                               try {
-                                  startActivityForResult(android.content.Intent.createChooser(pickFile, "選擇檔案"), 1);
+                                  startActivityForResult(android.content.Intent.createChooser(pickFile, "選擇檔案"), REQ_FILE);
                               } catch (android.content.ActivityNotFoundException e) {
                                   fileCallback = null;
                                   return false;
@@ -275,7 +319,15 @@ jobs:
               // 選完檔案交回網頁；取消時也要回傳 null，否則下次點上傳會沒反應
               @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
                   super.onActivityResult(request, result, data);
-                  if (request != 1 || fileCallback == null) return;
+                  if (request == REQ_EXPORT) {
+                      if (result == RESULT_OK && data != null && data.getData() != null) exportAccounts(data.getData());
+                      return;
+                  }
+                  if (request == REQ_IMPORT) {
+                      if (result == RESULT_OK && data != null && data.getData() != null) confirmImport(data.getData());
+                      return;
+                  }
+                  if (request != REQ_FILE || fileCallback == null) return;
                   android.net.Uri[] files = null;
                   if (result == RESULT_OK && data != null) {
                       android.content.ClipData clip = data.getClipData();
@@ -288,6 +340,106 @@ jobs:
                   }
                   fileCallback.onReceiveValue(files);
                   fileCallback = null;
+              }
+
+              // 把目前所有帳號的 Cookie 等登入資料打包成 zip，略過快取等非必要資料以達到瘦身效果
+              void exportAccounts(android.net.Uri target) {
+                  try {
+                      for (int i : views.keySet())
+                          ProfileStore.getInstance().getOrCreateProfile("account-" + i).getCookieManager().flush();
+                      File src = new File(getApplicationInfo().dataDir, "app_webview");
+                      try (OutputStream out = getContentResolver().openOutputStream(target);
+                           ZipOutputStream zos = new ZipOutputStream(out)) {
+                          zipDir(src, src, zos);
+                      }
+                      Toast.makeText(this, "已匯出帳號登入資料", Toast.LENGTH_LONG).show();
+                  } catch (Exception e) {
+                      Toast.makeText(this, "匯出失敗：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                  }
+              }
+
+              void zipDir(File root, File dir, ZipOutputStream zos) throws java.io.IOException {
+                  File[] list = dir.listFiles();
+                  if (list == null) return;
+                  for (File f : list) {
+                      if (SKIP_DIRS.contains(f.getName())) continue;
+                      if (f.isDirectory()) { zipDir(root, f, zos); continue; }
+                      String rel = root.toURI().relativize(f.toURI()).getPath();
+                      zos.putNextEntry(new ZipEntry(rel));
+                      try (FileInputStream fis = new FileInputStream(f)) {
+                          byte[] buf = new byte[8192];
+                          int n;
+                          while ((n = fis.read(buf)) > 0) zos.write(buf, 0, n);
+                      }
+                      zos.closeEntry();
+                  }
+              }
+
+              // 還原會覆蓋目前的登入狀態，先跟使用者確認
+              void confirmImport(android.net.Uri source) {
+                  new android.app.AlertDialog.Builder(this)
+                          .setTitle("還原帳號登入")
+                          .setMessage("還原後會覆蓋目前所有分頁的登入狀態，並且需要重新啟動 App 才會生效，確定要繼續嗎？")
+                          .setPositiveButton("繼續還原", (d, w) -> stageImport(source))
+                          .setNegativeButton("取消", null)
+                          .show();
+              }
+
+              // 先把 zip 解壓縮到暫存資料夾，真正套用放到下次啟動 App 最前面執行，
+              // 避免在瀏覽器引擎已經啟動、檔案被鎖住的狀態下直接覆蓋造成資料損毀
+              void stageImport(android.net.Uri source) {
+                  try {
+                      File staging = new File(getApplicationInfo().dataDir, "app_webview_import_staging");
+                      deleteRecursive(staging);
+                      staging.mkdirs();
+                      try (InputStream in = getContentResolver().openInputStream(source);
+                           ZipInputStream zis = new ZipInputStream(in)) {
+                          ZipEntry e;
+                          byte[] buf = new byte[8192];
+                          while ((e = zis.getNextEntry()) != null) {
+                              File out = new File(staging, e.getName());
+                              if (!out.getCanonicalPath().startsWith(staging.getCanonicalPath() + File.separator)) continue; // 防止 zip 路徑跳脫目標資料夾
+                              if (e.isDirectory()) { out.mkdirs(); continue; }
+                              File parent = out.getParentFile();
+                              if (parent != null) parent.mkdirs();
+                              try (FileOutputStream fos = new FileOutputStream(out)) {
+                                  int n;
+                                  while ((n = zis.read(buf)) > 0) fos.write(buf, 0, n);
+                              }
+                          }
+                      }
+                      Toast.makeText(this, "已準備好，App 即將重新啟動套用", Toast.LENGTH_LONG).show();
+                      restartApp();
+                  } catch (Exception ex) {
+                      Toast.makeText(this, "還原失敗：" + ex.getMessage(), Toast.LENGTH_LONG).show();
+                  }
+              }
+
+              // App 啟動時最先執行：如果有暫存好的還原資料，換上去之後才開始建立任何 WebView
+              void applyImportIfStaged() {
+                  File staging = new File(getApplicationInfo().dataDir, "app_webview_import_staging");
+                  if (!staging.exists()) return;
+                  File real = new File(getApplicationInfo().dataDir, "app_webview");
+                  deleteRecursive(real);
+                  staging.renameTo(real);
+              }
+
+              void deleteRecursive(File f) {
+                  if (f == null || !f.exists()) return;
+                  File[] list = f.listFiles();
+                  if (list != null) for (File c : list) deleteRecursive(c);
+                  f.delete();
+              }
+
+              void restartApp() {
+                  android.content.Intent intent = getPackageManager().getLaunchIntentForPackage(getPackageName());
+                  intent.addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                  android.app.PendingIntent pi = android.app.PendingIntent.getActivity(this, 0, intent,
+                          android.app.PendingIntent.FLAG_CANCEL_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
+                  android.app.AlarmManager am = (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
+                  am.set(android.app.AlarmManager.RTC, System.currentTimeMillis() + 500, pi);
+                  finish();
+                  Runtime.getRuntime().exit(0);
               }
 
               @Override protected void onPause() {
