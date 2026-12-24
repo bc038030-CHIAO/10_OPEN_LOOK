@@ -531,7 +531,7 @@ jobs:
             body { user-select:none; }
             input { user-select:text; }
             #tabs { flex-wrap:nowrap; }
-            /* 50 個分頁排成同一排 */
+            /* 50 個分頁分兩列，每列 25 個 */
             #tabs { gap:1px; }
             #tabs button { font-size:11px; padding:0; text-overflow:clip; }
             /* 每 5 個分頁一種顏色；目前分頁白底紅邊 */
@@ -545,9 +545,22 @@ jobs:
             #tabs button:nth-child(n+36):nth-child(-n+40) { background:#C3EDB4; }
             #tabs button:nth-child(n+41):nth-child(-n+45) { background:#BBDDFF; }
             #tabs button:nth-child(n+46):nth-child(-n+50) { background:#E3CCFA; }
-            #tabs button.on, #tabs button.on:nth-child(n) { background:#fff; border-top:3px solid #D93025; }
+            /* 上排 1–25 用淺色 */
+          #tabs button:nth-child(n+1):nth-child(-n+5) { background:#FFE5E5; }
+          #tabs button:nth-child(n+6):nth-child(-n+10) { background:#FFF2CC; }
+          #tabs button:nth-child(n+11):nth-child(-n+15) { background:#E4F6DE; }
+          #tabs button:nth-child(n+16):nth-child(-n+20) { background:#E2F1FF; }
+          #tabs button:nth-child(n+21):nth-child(-n+25) { background:#F2E8FD; }
+              /* 右鍵自訂的分頁顏色（蓋過預設分組色，目前分頁仍有紅邊和粗體） */
+              #tabs button.custom.custom { background:var(--c); color:var(--t); }
             #tabs button { flex:1 1 0; padding-left:2px; padding-right:2px; font-size:12px; }
-            #lock { position:fixed; inset:0; z-index:30; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:#ECE9D8; }
+            /* 1–25 固定顯示；26–50 是第二列，滑鼠移到分頁列才顯示（浮在上面，網頁不會跳動） */
+            #tabs { position:relative; }
+            #tabs button:nth-child(n+26) { position:absolute; top:100%; width:4%; margin-top:0; border-bottom:1px solid #919B9C; z-index:15; visibility:hidden; transition:visibility 0s .4s; }
+            #tabs:hover button:nth-child(n+26) { visibility:visible; transition-delay:0s; }
+            /* 使用中的分頁：保留原本顏色，只加橘框 */
+          #tabs button.on.on { height:20px; margin-top:0; border-top:1px solid #919B9C; font-weight:normal; box-shadow:inset 0 0 0 2px #F8B636; }
+          #lock { position:fixed; inset:0; z-index:30; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:#ECE9D8; }
             #lock input { width:260px; }
             #lock { top:32px; }
             #login, #paste { display:none; }
@@ -765,11 +778,48 @@ jobs:
 
           const folders = [], parents = [];
           const baseName = p => p.split(/[\\/]/).filter(Boolean).pop() || p;
+          // 分頁自訂顏色：長按 5 秒或按右鍵選
+          const COLORS = [['🔴 紅', '#FF9E9E'], ['🟠 橘', '#FFC078'], ['🟡 黃', '#FFE866'], ['🟢 綠', '#9BE38A'], ['🔵 藍', '#94C8FF'], ['🟣 紫', '#D2A8F5'], ['🟤 咖啡', '#8B5A2B'], ['⚫ 黑', '#333333']];
+          function paint(i) {
+            const c = load('colors', {})[i], t = tabs[i];
+            t.classList.toggle('custom', !!c);
+            if (!c) return;
+            const n = parseInt(c.slice(1), 16);
+            const light = 0.299 * (n >> 16) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255);
+            t.style.setProperty('--c', c);
+            t.style.setProperty('--t', light > 140 ? '#000' : '#fff');
+          }
+          function setColor(i, c) {
+            const all = load('colors', {});
+            if (c) all[i] = c; else delete all[i];
+            store.setItem('colors', JSON.stringify(all));
+            paint(i);
+          }
+          const picker = document.createElement('input');
+          picker.type = 'color';
+          picker.style.cssText = 'position:fixed; width:1px; height:1px; opacity:0; pointer-events:none';
+          document.body.appendChild(picker);
+          function colorMenu(i) {
+            closeMenu();
+            openMenu(tabs[i], [
+              ...COLORS.map(([name, c]) => ({ name, run: () => setColor(i, c) })),
+              { name: '🎨 其他顏色…', run: () => {
+                const r = tabs[i].getBoundingClientRect();
+                picker.style.left = r.left + 'px';
+                picker.style.top = r.bottom + 'px';
+                picker.value = load('colors', {})[i] || '#ffffff';
+                picker.onchange = () => setColor(i, picker.value);
+                picker.click();
+              } },
+              { name: '↩️ 恢復預設顏色', run: () => setColor(i, null) }
+            ]);
+          }
           function label(i) {
             // 網頁分頁顯示「號碼 網站名」，避免同一網站的多個帳號分不出來
             const site = store.getItem('title' + i);
             tabs[i].textContent = folders[i] ? baseName(folders[i]) : site ? (i + 1) + ' ' + site : String(i + 1);
-            tabs[i].title = folders[i] || site || '分頁' + (i + 1);
+            tabs[i].title = (folders[i] || site || '分頁' + (i + 1)) + '（長按 5 秒或按右鍵改顏色）';
+            paint(i);
           }
 
           // 捲到看得見時才產生縮圖，大資料夾才不會卡
@@ -866,10 +916,21 @@ jobs:
           }
 
           for (let i = 0; i < 50; i++) {
+            let timer, held = false;
             const b = button('分頁' + (i + 1), () => {
+              if (held) { held = false; return; }  // 長按後放開，不切換分頁
               if (i === LAST && current === i && views[i] && !folders[i]) views[i].loadURL(FIXED);  // 再按一次回到固定網站
               show(i);
             });
+            b.id = 'tab' + i;
+            if (i >= 25) b.style.left = (i - 25) * 4 + '%';
+            b.oncontextmenu = e => { e.preventDefault(); colorMenu(i); };
+            // 長按左鍵 5 秒：改顏色
+            b.onmousedown = e => {
+              held = false;
+              if (e.button === 0) timer = setTimeout(() => { held = true; colorMenu(i); }, 5000);
+            };
+            b.onmouseup = b.onmouseleave = () => clearTimeout(timer);
             $('tabs').appendChild(b);
             tabs.push(b);
           }
@@ -1044,17 +1105,20 @@ jobs:
             app.relaunch();
           }
           $('allmarks').onclick = () => openMenu($('allmarks'), [...lists.bookmarks, { name: '✏️ 編輯', run: () => $('panel').classList.toggle('on') }]);
-          // 關於：按一下只有版本；長按 10 秒才出現備份、還原
-          let aboutTimer, aboutLong = false;
-          const aboutMenu = full => openMenu($('aboutbtn'), [...(full ? [{ name: '📦 備份', run: () => app.pack(lists) }, { name: '📥 還原', run: importPack }] : []), { name: 'ℹ️ 版本', run: () => app.about(VER, BUILD_DATE) }]);
-          $('aboutbtn').onmousedown = e => {
-            aboutLong = false;
-            if (e.button !== 0 || guest) return;
-            aboutTimer = setTimeout(() => { aboutLong = true; closeMenu(); aboutMenu(true); }, 10000);
-          };
-          $('aboutbtn').onmouseup = $('aboutbtn').onmouseleave = () => clearTimeout(aboutTimer);
+          // 關於：按一下只有版本；在「版本」上長按 10 秒才出現備份、還原
+          let aboutTimer;
+          function aboutMenu(full) {
+            closeMenu();
+            openMenu($('aboutbtn'), [...(full ? [{ name: '📦 備份', run: () => app.pack({ ...lists, colors: load('colors', {}) }) }, { name: '📥 還原', run: importPack }] : []), { name: 'ℹ️ 版本', run: () => app.about(VER, BUILD_DATE) }]);
+            const ver = $('menu').lastChild;
+            ver.onmousedown = e => {
+              if (e.button !== 0 || guest || full) return;
+              aboutTimer = setTimeout(() => aboutMenu(true), 10000);
+            };
+            ver.onmouseup = ver.onmouseleave = () => clearTimeout(aboutTimer);
+          }
           $('aboutbtn').onclick = () => {
-            if (aboutLong) { aboutLong = false; return; }
+            if ($('menu').style.display === 'block' && $('menu').dataset.owner === 'aboutbtn') return closeMenu();
             aboutMenu(false);
           };
           $('more').onclick = () => openMenu($('more'), hidden);
