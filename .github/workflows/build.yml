@@ -361,6 +361,21 @@ jobs:
                   forward.setOnClickListener(v -> { if (views.get(current).canGoForward()) views.get(current).goForward(); });
                   bar.addView(back, new LinearLayout.LayoutParams(-2, rowH));
                   bar.addView(forward, new LinearLayout.LayoutParams(-2, rowH));
+                  Button home = new Button(this), mark = new Button(this);
+                  home.setText("⌂");
+                  mark.setText("★");
+                  home.setOnClickListener(v -> views.get(current).loadUrl(current == COUNT - 1 ? FIXED : "https://claude.ai"));
+                  mark.setOnClickListener(v -> showBookmarks());
+                  for (Button b : new Button[]{home, mark}) {
+                      b.setTextSize(14);
+                      b.setMinWidth(0);
+                      b.setMinimumWidth(0);
+                      b.setMinHeight(0);
+                      b.setMinimumHeight(0);
+                      b.setPadding(16, 0, 16, 0);
+                  }
+                  bar.addView(home, new LinearLayout.LayoutParams(-2, rowH));
+                  bar.addView(mark, new LinearLayout.LayoutParams(-2, rowH));
                   bar.addView(url, new LinearLayout.LayoutParams(0, rowH, 1));
                   bar.addView(reload, new LinearLayout.LayoutParams(-2, rowH));
                   bar.addView(translate, new LinearLayout.LayoutParams(-2, rowH));
@@ -477,6 +492,50 @@ jobs:
                   translateButton.setBackgroundTintList(autoTranslate ? android.content.res.ColorStateList.valueOf(0xFF22C55E) : null);
               }
 
+              // ── 書籤：所有分頁共用，點一下開啟，長按刪除 ──
+              void showBookmarks() {
+                  org.json.JSONArray saved;
+                  try { saved = new org.json.JSONArray(prefs.getString("bookmarks", "[]")); }
+                  catch (Exception e) { saved = new org.json.JSONArray(); }
+                  final org.json.JSONArray list = saved;
+                  final java.util.ArrayList<String> names = new java.util.ArrayList<>();
+                  for (int i = 0; i < list.length(); i++) {
+                      org.json.JSONObject o = list.optJSONObject(i);
+                      names.add(o.optString("title") + "\n" + o.optString("url"));
+                  }
+                  android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                          .setTitle("書籤（長按刪除）")
+                          .setItems(names.toArray(new String[0]), (d, i) ->
+                                  views.get(current).loadUrl(list.optJSONObject(i).optString("url")))
+                          .setPositiveButton("加入目前網頁", (d, w) -> addBookmark(list))
+                          .setNegativeButton("關閉", null)
+                          .create();
+                  dialog.show();
+                  dialog.getListView().setOnItemLongClickListener((parent, view, i, id) -> {
+                      list.remove(i);
+                      prefs.edit().putString("bookmarks", list.toString()).apply();
+                      dialog.dismiss();
+                      showBookmarks();
+                      return true;
+                  });
+              }
+
+              void addBookmark(org.json.JSONArray list) {
+                  String link = views.get(current).getUrl(), title = views.get(current).getTitle();
+                  if (link == null) return;
+                  for (int i = 0; i < list.length(); i++) {
+                      if (link.equals(list.optJSONObject(i).optString("url"))) {
+                          Toast.makeText(this, "這一頁已經在書籤裡", Toast.LENGTH_SHORT).show();
+                          return;
+                      }
+                  }
+                  try {
+                      list.put(new org.json.JSONObject().put("title", title == null || title.isEmpty() ? link : title).put("url", link));
+                  } catch (org.json.JSONException e) { return; }
+                  prefs.edit().putString("bookmarks", list.toString()).apply();
+                  Toast.makeText(this, "已加入書籤", Toast.LENGTH_SHORT).show();
+              }
+
               // ── 自動翻譯：直接把網頁上的外文換成中文，不離開原網頁，登入狀態不受影響 ──
               void toggleAutoTranslate() {
                   autoTranslate = !autoTranslate;
@@ -586,7 +645,7 @@ jobs:
                   info.setText("開發者資訊\n\n"
                           + "名稱：治喬視窗\n"
                           + "版本：V" + version + "\n"
-                          + "打包日期：" + getString(R.string.build_date) + "\n"
+                          + "日期：" + getString(R.string.build_date) + "\n"
                           + "治喬開發APP");
                   Button close = new Button(this);
                   close.setText("關閉");
