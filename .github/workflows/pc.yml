@@ -135,7 +135,24 @@ jobs:
             fs.writeFileSync(path.join(data, 'seed.bin'), lockBox({ cookies, lists }, secret));
             const exe = process.env.PORTABLE_EXECUTABLE_FILE;
             if (exe) fs.copyFileSync(exe, path.join(out, path.basename(exe)));
-            return out;
+            // 壓縮成 ZIP；成功才刪掉原資料夾，失敗就保留資料夾
+            const zip = out + '.zip';
+            try {
+              await zipDir(out, zip);
+            } catch (err) {
+              console.error(err.message);
+              fs.rmSync(zip, { force: true });
+              return out;
+            }
+            try { fs.rmSync(out, { recursive: true, force: true }); } catch (err) { console.error(err.message); }
+            return zip;
+          }
+          // 用 Windows 內建的 .NET 壓縮；路徑走環境變數，中文和符號才不會出錯
+          function zipDir(from, to) {
+            const script = "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; "
+              + "[IO.Compression.ZipFile]::CreateFromDirectory($env:ZIP_FROM, $env:ZIP_TO, 'Optimal', $true)";
+            return new Promise((done, fail) => require('child_process').execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
+              { env: { ...process.env, ZIP_FROM: from, ZIP_TO: to }, windowsHide: true }, err => err ? fail(err) : done()));
           }
           // 新電腦第一次登入：把帳號的 Cookie 放回去
           // 匯入用的資料檔：還沒登入過是 seed.bin，登入過是備份 seed.bin.bak
@@ -193,7 +210,8 @@ jobs:
               try {
                 const out = await packTo(r.filePaths[0], lists);
                 await dialog.showMessageBox(win, { type: 'info', title: '打包完成', message: '打包完成', buttons: ['確定'],
-                  detail: out + '\n\n整個資料夾複製到別台電腦，執行裡面的 EXE，' + '輸入同一組密碼即可。' + '\n這個資料夾等同帳號鑰匙，請勿交給別人。' });
+                  detail: out + '\n\n' + (out.endsWith('.zip') ? '把 ZIP 複製到別台電腦，解壓縮後' : '壓縮失敗，已保留資料夾。整個複製到別台電腦後')
+                    + '執行裡面的 EXE，輸入同一組密碼即可。' + '\n這份打包檔等同帳號鑰匙，請勿交給別人。' });
               } catch (err) {
                 dialog.showErrorBox('打包失敗', err.message);
               }
