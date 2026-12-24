@@ -194,7 +194,7 @@ jobs:
 
           public class MainActivity extends Activity {
               static final String FIXED = "https://github.com/bc038030-CHIAO"; // 最後一個分頁固定開這個網站
-              static final int COUNT = 15, MAX_ALIVE = 8; // 同時保留在記憶體的分頁數
+              static final int COUNT = 30, ROW = 15, FIXED_TAB = 14, MAX_ALIVE = 8; // 同時保留在記憶體的分頁數
               static final int REQ_FILE = 1, REQ_EXPORT = 2, REQ_IMPORT = 3, REQ_PC = 4, REQ_OPEN = 5;
               // 匯出/匯入時跳過的資料夾：都是快取、不是登入資訊，跳過才能把檔案「瘦身」
               static final Set<String> SKIP_DIRS = new HashSet<>(Arrays.asList(
@@ -294,14 +294,14 @@ jobs:
                           } else if (t.startsWith("打包")) {
                               android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT);
                               i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
-                              i.setType("application/zip");
+                              i.setType("application/octet-stream");
                               i.putExtra(android.content.Intent.EXTRA_TITLE,
-                                      "帳號登入-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmm").format(new java.util.Date()) + ".zip");
+                                      "帳號登入-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmm").format(new java.util.Date()) + ".bak");
                               startActivityForResult(i, REQ_EXPORT);
                           } else {
                               android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
                               i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
-                              i.setType("application/zip");
+                              i.setType("*/*");
                               startActivityForResult(i, REQ_IMPORT);
                           }
                           return true;
@@ -309,7 +309,8 @@ jobs:
                       menu.show();
                       return true;
                   });
-                  LinearLayout tabs = new LinearLayout(this);
+                  LinearLayout tabs = new LinearLayout(this), more = new LinearLayout(this);
+                  more.setVisibility(View.GONE); // 第二排 16-30，長按任一分頁顯示或收起
                   Button[] tab = new Button[COUNT];
                   for (int i = 0; i < COUNT; i++) {
                       final int n = i;
@@ -326,10 +327,14 @@ jobs:
                       tab[i].setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF22C55E));
                       tab[i].setOnClickListener(v -> {
                           for (int k = 0; k < COUNT; k++) tab[k].setAlpha(k == n ? 1f : 0.4f);
-                          if (n == COUNT - 1 && n == current && views.get(n) != null) views.get(n).loadUrl(FIXED); // 再按一次回到固定網站
+                          if (n == FIXED_TAB && n == current && views.get(n) != null) views.get(n).loadUrl(FIXED); // 再按一次回到固定網站
                           show(n);
                       });
-                      tabs.addView(tab[i], new LinearLayout.LayoutParams(0, rowH, 1));
+                      tab[i].setOnLongClickListener(v -> {
+                          more.setVisibility(more.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                          return true;
+                      });
+                      (i < ROW ? tabs : more).addView(tab[i], new LinearLayout.LayoutParams(0, rowH, 1));
                   }
                   url = new EditText(this);
                   url.setSingleLine();
@@ -372,7 +377,7 @@ jobs:
                   final Runnable saveHome = () -> {
                       homeSaved[0] = true;
                       String link = views.get(current).getUrl();
-                      if (current == COUNT - 1) {
+                      if (current == FIXED_TAB) {
                           Toast.makeText(this, "這個分頁的首頁是固定的", Toast.LENGTH_SHORT).show();
                       } else if (link != null) {
                           prefs.edit().putString("home" + current, link).apply();
@@ -391,7 +396,7 @@ jobs:
                   });
                   home.setOnClickListener(v -> {
                       if (homeSaved[0]) return; // 剛設定完首頁，放開手指時不要跳頁
-                      views.get(current).loadUrl(current == COUNT - 1 ? FIXED : prefs.getString("home" + current, "https://claude.ai"));
+                      views.get(current).loadUrl(current == FIXED_TAB ? FIXED : prefs.getString("home" + current, "https://claude.ai"));
                   });
                   mark.setOnClickListener(v -> showBookmarks());
                   for (Button b : new Button[]{home, mark}) {
@@ -421,6 +426,7 @@ jobs:
                   box = new FrameLayout(this);
                   root.addView(title);
                   root.addView(tabs);
+                  root.addView(more);
                   root.addView(bar);
                   root.addView(box, new LinearLayout.LayoutParams(-1, 0, 1));
                   setContentView(root);
@@ -442,6 +448,7 @@ jobs:
                   });
                   reload.setOnClickListener(v -> views.get(current).reload());
                   tab[0].performClick();
+                  lockApp(root);
               }
 
               void show(int i) {
@@ -500,7 +507,7 @@ jobs:
                               return true;
                           }
                       });
-                      if (i == COUNT - 1) prefs.edit().putString("page" + i, FIXED).apply();
+                      if (i == FIXED_TAB) prefs.edit().putString("page" + i, FIXED).apply();
                       box.addView(w);
                       views.put(i, w);
                       w.loadUrl(prefs.getString("page" + i, "https://claude.ai"));
@@ -677,6 +684,132 @@ jobs:
                   } finally {
                       c.disconnect();
                   }
+              }
+
+              // ── 密碼：備份檔加密、開啟 App 上鎖（同一組密碼）──
+              String appPassword; // 解鎖後只放在記憶體
+              byte[] randomBytes(int n) {
+                  byte[] b = new byte[n];
+                  new java.security.SecureRandom().nextBytes(b);
+                  return b;
+              }
+
+              javax.crypto.Cipher cipher(int mode, String password, byte[] salt, byte[] iv) throws Exception {
+                  byte[] key = PcSeed.scrypt(password.getBytes("UTF-8"), salt, 16384, 8, 32);
+                  javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+                  c.init(mode, new javax.crypto.spec.SecretKeySpec(key, "AES"), new javax.crypto.spec.GCMParameterSpec(128, iv));
+                  return c;
+              }
+
+              EditText passwordField(String hint) {
+                  EditText e = new EditText(this);
+                  e.setSingleLine();
+                  e.setHint(hint);
+                  e.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                  return e;
+              }
+
+              // confirm 為 true 時要輸入兩次；check 回傳 false 代表密碼不對，視窗留著
+              void passwordDialog(String title, boolean confirm, java.util.function.Predicate<String> check, Runnable cancel) {
+                  LinearLayout fields = new LinearLayout(this);
+                  fields.setOrientation(LinearLayout.VERTICAL);
+                  EditText first = passwordField("密碼"), second = passwordField("再輸入一次");
+                  fields.addView(first);
+                  if (confirm) fields.addView(second);
+                  android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                          .setTitle(title)
+                          .setView(fields)
+                          .setCancelable(false)
+                          .setPositiveButton("確定", null)
+                          .setNegativeButton("取消", (d, w) -> cancel.run())
+                          .create();
+                  dialog.show();
+                  dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                      String pw = first.getText().toString();
+                      if (confirm && (pw.length() < 6 || !pw.equals(second.getText().toString()))) {
+                          Toast.makeText(this, "密碼至少 6 個字，兩次要一樣", Toast.LENGTH_SHORT).show();
+                      } else if (check.test(pw)) {
+                          dialog.dismiss();
+                      }
+                  });
+              }
+
+              void lockApp(View screen) {
+                  screen.setVisibility(View.INVISIBLE);
+                  String saved = prefs.getString("lock", null);
+                  passwordDialog(saved == null ? "設定開啟密碼" : "輸入開啟密碼", saved == null, pw -> {
+                      try {
+                          byte[] salt = saved == null ? randomBytes(16)
+                                  : android.util.Base64.decode(saved.split(":")[0], android.util.Base64.NO_WRAP);
+                          String hash = android.util.Base64.encodeToString(
+                                  PcSeed.scrypt(pw.getBytes("UTF-8"), salt, 16384, 8, 32), android.util.Base64.NO_WRAP);
+                          if (saved == null) {
+                              prefs.edit().putString("lock", android.util.Base64.encodeToString(salt, android.util.Base64.NO_WRAP) + ":" + hash).apply();
+                          } else if (!hash.equals(saved.split(":")[1])) {
+                              Toast.makeText(this, "密碼錯誤", Toast.LENGTH_SHORT).show();
+                              return false;
+                          }
+                          appPassword = pw;
+                          screen.setVisibility(View.VISIBLE);
+                          return true;
+                      } catch (Exception e) {
+                          Toast.makeText(this, "無法驗證密碼：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                          return false;
+                      }
+                  }, this::finish);
+              }
+
+              void askBackupPassword(android.net.Uri target) {
+                  if (appPassword != null) {
+                      exportAccounts(target, appPassword);
+                      return;
+                  }
+                  passwordDialog("輸入開啟密碼來加密備份", true, pw -> {
+                      exportAccounts(target, pw);
+                      return true;
+                  }, () -> {
+                      try { android.provider.DocumentsContract.deleteDocument(getContentResolver(), target); }
+                      catch (Exception e) { } // 取消時把剛建立的空檔案刪掉
+                  });
+              }
+
+              void openBackup(android.net.Uri source) {
+                  byte[] file;
+                  try (InputStream in = getContentResolver().openInputStream(source)) {
+                      java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+                      byte[] buf = new byte[8192];
+                      int n;
+                      while ((n = in.read(buf)) > 0) bytes.write(buf, 0, n);
+                      file = bytes.toByteArray();
+                  } catch (Exception e) {
+                      Toast.makeText(this, "讀不到備份檔", Toast.LENGTH_LONG).show();
+                      return;
+                  }
+                  if (file.length > 2 && file[0] == 'P' && file[1] == 'K') { // 舊版沒加密的 zip
+                      stageImport(file);
+                      return;
+                  }
+                  // 先用目前的開啟密碼解，解不開（備份時用的是別的密碼）才詢問
+                  if (appPassword != null) {
+                      try {
+                          stageImport(cipher(javax.crypto.Cipher.DECRYPT_MODE, appPassword,
+                                  Arrays.copyOfRange(file, 0, 16), Arrays.copyOfRange(file, 16, 28))
+                                  .doFinal(file, 28, file.length - 28));
+                          return;
+                      } catch (Exception e) { }
+                  }
+                  passwordDialog("輸入備份當時的密碼", false, pw -> {
+                      try {
+                          byte[] zip = cipher(javax.crypto.Cipher.DECRYPT_MODE, pw,
+                                  Arrays.copyOfRange(file, 0, 16), Arrays.copyOfRange(file, 16, 28))
+                                  .doFinal(file, 28, file.length - 28);
+                          stageImport(zip);
+                          return true;
+                      } catch (Exception e) {
+                          Toast.makeText(this, "密碼錯誤，或這不是備份檔", Toast.LENGTH_LONG).show();
+                          return false;
+                      }
+                  }, () -> { });
               }
 
               @Override protected void onResume() {
@@ -924,7 +1057,7 @@ jobs:
                       return;
                   }
                   if (request == REQ_EXPORT) {
-                      if (result == RESULT_OK && data != null && data.getData() != null) exportAccounts(data.getData());
+                      if (result == RESULT_OK && data != null && data.getData() != null) askBackupPassword(data.getData());
                       return;
                   }
                   if (request == REQ_IMPORT) {
@@ -993,10 +1126,11 @@ jobs:
                       org.json.JSONArray list = all.optJSONArray(key);
                       if (list == null || list.length() == 0) continue;
                       int i = Integer.parseInt(key);
-                      // 電腦第 25 頁（最後一頁）對到手機最後一頁；這時電腦第 15 頁讓位
+                      // 電腦第 25 頁（最後一頁）放手機第 15 頁（GitHub），電腦第 15 頁改放手機第 25 頁
                       org.json.JSONArray last = all.optJSONArray("24");
-                      if (i == 24) i = COUNT - 1;
-                      else if (i >= COUNT || (i == COUNT - 1 && last != null && last.length() > 0)) { skipped++; continue; }
+                      if (i == 24) i = FIXED_TAB;
+                      else if (i == FIXED_TAB && last != null && last.length() > 0) i = 24;
+                      else if (i >= COUNT) { skipped++; continue; }
                       android.webkit.CookieManager cm = ProfileStore.getInstance().getOrCreateProfile("account-" + i).getCookieManager();
                       for (int k = 0; k < list.length(); k++) {
                           org.json.JSONObject c = list.optJSONObject(k);
@@ -1027,16 +1161,24 @@ jobs:
               }
 
               // 把目前所有帳號的 Cookie 等登入資料打包成 zip，略過快取等非必要資料以達到瘦身效果
-              void exportAccounts(android.net.Uri target) {
+              void exportAccounts(android.net.Uri target, String password) {
                   try {
                       for (int i : views.keySet())
                           ProfileStore.getInstance().getOrCreateProfile("account-" + i).getCookieManager().flush();
                       File src = new File(getApplicationInfo().dataDir, "app_webview");
-                      try (OutputStream out = getContentResolver().openOutputStream(target);
-                           ZipOutputStream zos = new ZipOutputStream(out)) {
+                      java.io.ByteArrayOutputStream plain = new java.io.ByteArrayOutputStream();
+                      try (ZipOutputStream zos = new ZipOutputStream(plain)) {
                           zipDir(src, src, zos);
                       }
-                      Toast.makeText(this, "已匯出帳號登入資料", Toast.LENGTH_LONG).show();
+                      // 檔案格式：salt(16) + iv(12) + 加密後的 zip
+                      byte[] salt = randomBytes(16), iv = randomBytes(12);
+                      byte[] sealed = cipher(javax.crypto.Cipher.ENCRYPT_MODE, password, salt, iv).doFinal(plain.toByteArray());
+                      try (OutputStream out = getContentResolver().openOutputStream(target)) {
+                          out.write(salt);
+                          out.write(iv);
+                          out.write(sealed);
+                      }
+                      Toast.makeText(this, "已匯出帳號登入資料（請妥善保管這個檔案）", Toast.LENGTH_LONG).show();
                   } catch (Exception e) {
                       Toast.makeText(this, "匯出失敗：" + e.getMessage(), Toast.LENGTH_LONG).show();
                   }
@@ -1049,6 +1191,11 @@ jobs:
                       if (SKIP_DIRS.contains(f.getName())) continue;
                       if (f.isDirectory()) { zipDir(root, f, zos); continue; }
                       String rel = root.toURI().relativize(f.toURI()).getPath();
+                      // 只打包登入需要的資料：Cookie、網站儲存資料、分頁設定檔對照
+                      boolean login = !rel.contains("/") || f.getName().startsWith("Cookies")
+                              || f.getName().toLowerCase().contains("pref")
+                              || rel.contains("/Local Storage/") || rel.contains("/IndexedDB/");
+                      if (!login) continue;
                       zos.putNextEntry(new ZipEntry(rel));
                       try (FileInputStream fis = new FileInputStream(f)) {
                           byte[] buf = new byte[8192];
@@ -1064,19 +1211,19 @@ jobs:
                   new android.app.AlertDialog.Builder(this)
                           .setTitle("還原帳號登入")
                           .setMessage("還原後會覆蓋目前所有分頁的登入狀態，並且需要重新啟動 App 才會生效，確定要繼續嗎？")
-                          .setPositiveButton("繼續還原", (d, w) -> stageImport(source))
+                          .setPositiveButton("繼續還原", (d, w) -> openBackup(source))
                           .setNegativeButton("取消", null)
                           .show();
               }
 
               // 先把 zip 解壓縮到暫存資料夾，真正套用放到下次啟動 App 最前面執行，
               // 避免在瀏覽器引擎已經啟動、檔案被鎖住的狀態下直接覆蓋造成資料損毀
-              void stageImport(android.net.Uri source) {
+              void stageImport(byte[] zip) {
                   try {
                       File staging = new File(getApplicationInfo().dataDir, "app_webview_import_staging");
                       deleteRecursive(staging);
                       staging.mkdirs();
-                      try (InputStream in = getContentResolver().openInputStream(source);
+                      try (InputStream in = new java.io.ByteArrayInputStream(zip);
                            ZipInputStream zis = new ZipInputStream(in)) {
                           ZipEntry e;
                           byte[] buf = new byte[8192];
