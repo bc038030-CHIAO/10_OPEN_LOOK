@@ -208,6 +208,26 @@ jobs:
               EditText url;
               SharedPreferences prefs;
               int current = 0;
+              boolean autoTranslate; // 開著的時候，每個網頁都自動翻成中文
+              long translateBusyUntil = 0; // 上一批還沒翻完，或失敗後暫停
+              Button translateButton;
+              final Runnable translateTick = new Runnable() {
+                  @Override public void run() {
+                      translateVisiblePage();
+                      box.postDelayed(this, 1500); // 網頁後來才出現的文字也會翻到
+                  }
+              };
+              LinearLayout panel; // 懸浮翻譯視窗
+              TextView panelText;
+              int translateRun = 0; // 只顯示最後一次翻譯的結果
+              volatile boolean blockAds = true; // 網頁在背景執行緒讀這個開關
+              // 常見廣告網域，想多擋就加在這裡
+              static final String[] AD_HOSTS = {
+                      "doubleclick.net", "googlesyndication.com", "googleadservices.com", "adservice.google.com",
+                      "amazon-adsystem.com", "adnxs.com", "adsrvr.org", "criteo.com", "criteo.net", "taboola.com",
+                      "outbrain.com", "rubiconproject.com", "pubmatic.com", "openx.net", "smartadserver.com",
+                      "adform.net", "moatads.com", "popads.net", "popcash.net", "propellerads.com",
+                      "scupio.com", "clickforce.com.tw"};
               android.webkit.ValueCallback<android.net.Uri[]> fileCallback;
               WebView blobWaiting; // 正在等哪個分頁把 blob 檔案交出來
               // 記住網頁產生的 blob 檔案和檔名，下載時才拿得到
@@ -230,6 +250,8 @@ jobs:
                       return;
                   }
                   prefs = getPreferences(MODE_PRIVATE);
+                  blockAds = prefs.getBoolean("blockAds", true);
+                  autoTranslate = prefs.getBoolean("autoTranslate", false);
 
                   LinearLayout root = new LinearLayout(this);
                   root.setOrientation(LinearLayout.VERTICAL);
@@ -255,9 +277,14 @@ jobs:
                       menu.getMenu().add("還原帳號登入");
                       menu.getMenu().add("匯入電腦版");
                       menu.getMenu().add("開發者資訊");
+                      menu.getMenu().add(blockAds ? "擋廣告：開（按一下關閉）" : "擋廣告：關（按一下開啟）");
                       menu.setOnMenuItemClickListener(item -> {
                           String t = item.getTitle().toString();
-                          if (t.equals("開發者資訊")) {
+                          if (t.startsWith("擋廣告")) {
+                              blockAds = !blockAds;
+                              prefs.edit().putBoolean("blockAds", blockAds).apply();
+                              views.get(current).reload();
+                          } else if (t.equals("開發者資訊")) {
                               showDeveloperPage();
                           } else if (t.equals("匯入電腦版")) {
                               android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
@@ -318,6 +345,10 @@ jobs:
                       String name = "治喬視窗-" + (current + 1) + "-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmm").format(new java.util.Date());
                       ((android.print.PrintManager) getSystemService(PRINT_SERVICE)).print(name, page.createPrintDocumentAdapter(name), null);
                   });
+                  Button translate = new Button(this);
+                  translateButton = translate;
+                  translate.setText(autoTranslate ? "翻譯:開" : "翻譯:關");
+                  translate.setOnClickListener(v -> toggleAutoTranslate());
                   url.setTextSize(13);
                   url.setPadding(12, 0, 12, 0);
                   Button back = new Button(this), forward = new Button(this);
@@ -329,16 +360,17 @@ jobs:
                   bar.addView(forward, new LinearLayout.LayoutParams(-2, rowH));
                   bar.addView(url, new LinearLayout.LayoutParams(0, rowH, 1));
                   bar.addView(reload, new LinearLayout.LayoutParams(-2, rowH));
+                  bar.addView(translate, new LinearLayout.LayoutParams(-2, rowH));
                   bar.addView(print, new LinearLayout.LayoutParams(-2, rowH));
-                  for (Button b : new Button[]{back, forward, reload, print}) {
+                  for (Button b : new Button[]{back, forward, reload, translate, print}) {
                       b.setTextSize(12);
                       b.setMinHeight(0);
                       b.setMinimumHeight(0);
-                      b.setPadding(24, 0, 24, 0);
+                      b.setPadding(16, 0, 16, 0);
                   }
                   reload.setMinWidth(0);
                   reload.setMinimumWidth(0);
-                  for (Button b : new Button[]{back, forward, print}) { b.setMinWidth(0); b.setMinimumWidth(0); }
+                  for (Button b : new Button[]{back, forward, translate, print}) { b.setMinWidth(0); b.setMinimumWidth(0); }
                   box = new FrameLayout(this);
                   root.addView(title);
                   root.addView(tabs);
@@ -362,10 +394,13 @@ jobs:
                       return true;
                   });
                   reload.setOnClickListener(v -> views.get(current).reload());
+                  setupFloatingTranslate();
                   tab[0].performClick();
               }
 
               void show(int i) {
+                  translateRun++;
+                  if (panel != null) panel.setVisibility(View.GONE);
                   current = i;
                   WebView w = views.get(i);
                   if (w == null) {
@@ -383,6 +418,16 @@ jobs:
                       s.setDomStorageEnabled(true);
                       setupDownload(w);
                       w.setWebViewClient(new WebViewClient() {
+                          @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView v, android.webkit.WebResourceRequest request) {
+                              if (!blockAds || request.isForMainFrame() || !isAd(request.getUrl().getHost())) return null;
+                              return new android.webkit.WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
+                          }
+                          @Override public void onPageFinished(WebView v, String u) {
+                              // 把廣告留下的空位藏起來
+                              if (blockAds) v.evaluateJavascript("(function(){var s=document.createElement('style');"
+                                      + "s.textContent='ins.adsbygoogle,[id^=google_ads_],[id^=div-gpt-ad],[id^=taboola-]{display:none!important}';"
+                                      + "document.documentElement.appendChild(s);})()", null);
+                          }
                           @Override public void doUpdateVisitedHistory(WebView v, String u, boolean reloaded) {
                               prefs.edit().putString("page" + i, u).apply();
                               if (i == current && !url.hasFocus()) url.setText(u); // 正在打字時不要蓋掉
@@ -416,6 +461,83 @@ jobs:
                   }
                   for (WebView v : views.values()) v.setVisibility(v == w ? View.VISIBLE : View.GONE);
                   url.setText(prefs.getString("page" + i, "https://claude.ai"));
+              }
+
+              boolean isAd(String host) {
+                  if (host == null) return false;
+                  for (String d : AD_HOSTS) if (host.equals(d) || host.endsWith("." + d)) return true;
+                  return false;
+              }
+
+              // ── 自動翻譯：直接把網頁上的外文換成中文，不離開原網頁，登入狀態不受影響 ──
+              void toggleAutoTranslate() {
+                  autoTranslate = !autoTranslate;
+                  prefs.edit().putBoolean("autoTranslate", autoTranslate).apply();
+                  translateButton.setText(autoTranslate ? "翻譯:開" : "翻譯:關");
+                  translateBusyUntil = 0;
+                  if (autoTranslate) {
+                      Toast.makeText(this, "自動翻譯已開啟，網頁上的文字會傳給 Google 翻譯", Toast.LENGTH_LONG).show();
+                  } else {
+                      for (WebView w : views.values()) w.reload(); // 換回原文
+                  }
+              }
+
+              void translateVisiblePage() {
+                  long now = android.os.SystemClock.elapsedRealtime();
+                  final WebView page = views.get(current);
+                  if (!autoTranslate || page == null || now < translateBusyUntil) return;
+                  translateBusyUntil = now + 30000;
+                  // 每次挑一批還沒翻過的外文（跳過輸入框、程式碼和已經是中文的字）
+                  String collect = "(function(){if(!document.body)return [];"
+                          + "var m=window.__zqT||(window.__zqT={done:new WeakMap()});var nodes=[],texts=[],n=0,x;"
+                          + "var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);"
+                          + "while(nodes.length<60&&n<2000&&(x=w.nextNode())){var p=x.parentElement,s=x.nodeValue.replace(/\\s+/g,' ').trim();"
+                          + "if(!p||s.length<2||m.done.get(x)===x.nodeValue)continue;"
+                          + "if(p.closest('script,style,noscript,textarea,code,pre,[translate=no],[contenteditable]:not([contenteditable=false])'))continue;"
+                          + "if(!/[A-Za-z\\u00C0-\\u024F\\u0400-\\u04FF\\u0600-\\u06FF\\u0E00-\\u0E7F\\u3040-\\u30FF\\uAC00-\\uD7AF]/.test(s))continue;"
+                          + "nodes.push(x);texts.push(s);n+=s.length;}"
+                          + "m.nodes=nodes;m.texts=texts;return texts;})()";
+                  page.evaluateJavascript(collect, value -> {
+                      final java.util.ArrayList<String> source = new java.util.ArrayList<>();
+                      try {
+                          org.json.JSONArray list = new org.json.JSONArray(value);
+                          for (int i = 0; i < list.length(); i++) source.add(list.getString(i));
+                      } catch (Exception e) { }
+                      if (source.isEmpty()) {
+                          translateBusyUntil = 0;
+                          return;
+                      }
+                      new Thread(() -> {
+                          try {
+                              String[] lines = googleTranslate(android.text.TextUtils.join("\n", source)).split("\n", -1);
+                              if (lines.length != source.size()) { // 行數對不上就一句一句翻，避免貼錯位置
+                                  lines = new String[source.size()];
+                                  for (int i = 0; i < lines.length; i++) lines[i] = googleTranslate(source.get(i));
+                              }
+                              final String done = new org.json.JSONArray(Arrays.asList(lines)).toString();
+                              runOnUiThread(() -> {
+                                  translateBusyUntil = 0;
+                                  if (!autoTranslate) return;
+                                  page.evaluateJavascript("(function(t){var m=window.__zqT;if(!m||!m.nodes)return;"
+                                          + "m.nodes.forEach(function(x,i){if(x.nodeValue.replace(/\\s+/g,' ').trim()===m.texts[i]&&t[i])x.nodeValue=t[i];"
+                                          + "m.done.set(x,x.nodeValue);});m.nodes=null;})(" + done + ")", null);
+                              });
+                          } catch (Exception e) {
+                              runOnUiThread(() -> {
+                                  translateBusyUntil = android.os.SystemClock.elapsedRealtime() + 30000;
+                                  Toast.makeText(this, "翻譯失敗，30 秒後再試", Toast.LENGTH_SHORT).show();
+                              });
+                          }
+                      }).start();
+                  });
+              }
+
+              @Override protected void onResume() {
+                  super.onResume();
+                  if (box != null) {
+                      box.removeCallbacks(translateTick);
+                      box.post(translateTick);
+                  }
               }
 
               // ── 開發者資訊頁面（按返回鍵或「關閉」離開）──
@@ -771,6 +893,7 @@ jobs:
 
               @Override protected void onPause() {
                   super.onPause();
+                  if (box != null) box.removeCallbacks(translateTick);
                   if (prefs != null)
                       for (int i : views.keySet())
                           ProfileStore.getInstance().getOrCreateProfile("account-" + i).getCookieManager().flush();
