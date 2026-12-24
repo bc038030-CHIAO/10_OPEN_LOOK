@@ -367,7 +367,32 @@ jobs:
                   Button home = new Button(this), mark = new Button(this);
                   home.setText("⌂");
                   mark.setText("★");
-                  home.setOnClickListener(v -> views.get(current).loadUrl(current == COUNT - 1 ? FIXED : "https://claude.ai"));
+                  // 點一下回首頁；按住 5 秒把目前網頁設為這個分頁的首頁
+                  final boolean[] homeSaved = {false};
+                  final Runnable saveHome = () -> {
+                      homeSaved[0] = true;
+                      String link = views.get(current).getUrl();
+                      if (current == COUNT - 1) {
+                          Toast.makeText(this, "這個分頁的首頁是固定的", Toast.LENGTH_SHORT).show();
+                      } else if (link != null) {
+                          prefs.edit().putString("home" + current, link).apply();
+                          Toast.makeText(this, "已將目前網頁設為首頁", Toast.LENGTH_SHORT).show();
+                      }
+                  };
+                  home.setOnTouchListener((v, event) -> {
+                      int action = event.getActionMasked();
+                      if (action == android.view.MotionEvent.ACTION_DOWN) {
+                          homeSaved[0] = false;
+                          v.postDelayed(saveHome, 5000);
+                      } else if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+                          v.removeCallbacks(saveHome);
+                      }
+                      return false;
+                  });
+                  home.setOnClickListener(v -> {
+                      if (homeSaved[0]) return; // 剛設定完首頁，放開手指時不要跳頁
+                      views.get(current).loadUrl(current == COUNT - 1 ? FIXED : prefs.getString("home" + current, "https://claude.ai"));
+                  });
                   mark.setOnClickListener(v -> showBookmarks());
                   for (Button b : new Button[]{home, mark}) {
                       b.setTextSize(14);
@@ -492,8 +517,17 @@ jobs:
 
               // 翻譯按鈕：關閉時跟其他按鈕一樣淺灰，開啟時綠色
               void styleTranslate() {
-                  translateButton.setTextColor(autoTranslate ? 0xFFFFFFFF : 0xFF000000);
-                  translateButton.setBackgroundTintList(autoTranslate ? android.content.res.ColorStateList.valueOf(0xFF22C55E) : null);
+                  Button plain = new Button(this); // 和旁邊按鈕一樣的原始外觀
+                  android.graphics.drawable.Drawable face = plain.getBackground();
+                  if (autoTranslate) {
+                      face = face.mutate();
+                      face.setColorFilter(0xFF22C55E, android.graphics.PorterDuff.Mode.SRC_ATOP);
+                      translateButton.setTextColor(0xFFFFFFFF);
+                  } else {
+                      translateButton.setTextColor(plain.getTextColors());
+                  }
+                  translateButton.setBackground(face);
+                  translateButton.setPadding(16, 0, 16, 0);
               }
 
               // ── 書籤：所有分頁共用，點一下開啟，長按刪除 ──
