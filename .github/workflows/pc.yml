@@ -114,6 +114,16 @@ jobs:
               await Promise.all(names.map(n => session.fromPartition(n).clearStorageData()));
               win.reload();
             });
+            // 截圖：先抓整個視窗畫面，框選後複製到剪貼簿並存成 PNG
+            ipcMain.handle('capture', async () => unlocked ? (await win.webContents.capturePage()).toDataURL() : '');
+            ipcMain.handle('saveShot', (e, data) => {
+              if (!unlocked) return '';
+              const img = nativeImage.createFromDataURL(data);
+              clipboard.writeImage(img);
+              const stamp = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+              const file = path.join(filesDir || app.getPath('pictures'), '截圖-' + stamp + '.png');
+              try { fs.writeFileSync(file, img.toPNG()); return file; } catch (err) { return ''; }
+            });
             ipcMain.handle('clip', () => clipboard.readText());
             ipcMain.on('search', (e, kind, value) => search(kind, value));
             ipcMain.handle('pickFolder', async () => {
@@ -208,6 +218,8 @@ jobs:
             hint: () => ipcRenderer.invoke('hint'),
             unlock: (pw, hint) => ipcRenderer.invoke('unlock', pw, hint),
             lock: () => ipcRenderer.invoke('lock'),
+            capture: () => ipcRenderer.invoke('capture'),
+            saveShot: data => ipcRenderer.invoke('saveShot', data),
             readClip: () => ipcRenderer.invoke('clip'),
             pickFolder: () => ipcRenderer.invoke('pickFolder'),
             listDir: dir => ipcRenderer.invoke('listDir', dir),
@@ -321,7 +333,11 @@ jobs:
             #lock { position:fixed; inset:0; z-index:30; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:#ECE9D8; }
             #lock input { width:260px; }
             #lock { top:20px; }
-            #showhint, #enter, #guest, #hint { display:none; }
+            #showhint, #enter, #guest, #hint, #login, #paste { display:none; }
+            #cut { position:fixed; inset:0; z-index:40; display:none; cursor:crosshair; -webkit-app-region:no-drag; overflow:hidden; }
+            #cutimg { width:100%; height:100%; display:block; }
+            #sel { position:absolute; border:2px solid #316AC5; box-shadow:0 0 0 9999px rgba(0,0,0,.35); width:0; height:0; }
+            #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); z-index:41; display:none; background:#333; color:#fff; padding:8px 16px; border-radius:6px; font-size:13px; }
             #caps { color:#B35C00; }
             #lockmsg { color:#B00020; min-height:1.4em; }
             .file b { height:96px; line-height:96px; }
@@ -354,26 +370,29 @@ jobs:
           <div id="title"></div>
           <div id="tabs"></div>
           <div class="bar">
+            <button id="allmarks">📁 書籤 ▾</button>
             <button id="back">◀ 上一頁</button>
             <button id="forward">下一頁 ▶</button>
-            <button id="reload">重整</button>
-            <button id="home">首頁</button>
+            <button id="reload">↻ 重整</button>
+            <button id="home">🏠 首頁</button>
             <button id="homemenu" title="選擇首頁">▾</button>
             <input id="url">
             <button id="star" title="加入書籤（也可把連結拖到這裡）">☆</button>
-            <button id="marks">管理</button>
-            <button id="folder">📂 開資料夾</button>
+            <button id="marks">⚙ 管理</button>
+            <button id="folder">📂 檔案</button>
             <button id="office">Office ▾</button>
             <input id="query" placeholder="搜尋：可拖文字或圖片到這">
             <button id="login">登入頁</button>
             <button id="paste">貼上登入連結</button>
+            <button id="shot">✂ 截圖</button>
             <button id="lockbtn">🔒 登出</button>
           </div>
           <div id="marksbar">
-            <button id="allmarks">📁 全部書籤 ▾</button>
             <div id="chips"></div>
             <button id="more">» ▾</button>
           </div>
+          <div id="cut"><img id="cutimg" draggable="false"><div id="sel"></div></div>
+          <div id="toast"></div>
           <div id="menu"></div>
           <div id="box">
             <div id="files">
@@ -453,6 +472,7 @@ jobs:
           // 橫式書籤列；放不下的收到 » 下拉選單
           let hidden = [];
           function drawBar() {
+            $('marksbar').style.display = lists.bookmarks.length ? '' : 'none';  // 沒有書籤就收起這一排
             const box = $('chips');
             box.textContent = '';
             closeMenu();
@@ -647,6 +667,39 @@ jobs:
             if (m) go(m[0]);
             else alert('請先到信箱對登入按鈕按右鍵，選「複製連結」');
           };
+          // 框選截圖：拖曳選範圍，放開就完成；Esc 或按右鍵取消
+          let from = null, toastTimer;
+          const endCut = () => { from = null; $('cut').style.display = 'none'; };
+          const toast = text => { $('toast').textContent = text; $('toast').style.display = 'block'; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').style.display = 'none', 4000); };
+          const rect = e => ({ x: Math.min(from.x, e.clientX), y: Math.min(from.y, e.clientY), w: Math.abs(e.clientX - from.x), h: Math.abs(e.clientY - from.y) });
+          const mark = r => Object.assign($('sel').style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
+          $('shot').onclick = async () => {
+            closeMenu();
+            const data = await app.capture();
+            if (!data) return;
+            $('cutimg').src = data;
+            await $('cutimg').decode();
+            mark({ x: 0, y: 0, w: 0, h: 0 });
+            $('cut').style.display = 'block';
+            toast('拖曳框選範圍；Esc 或右鍵取消');
+          };
+          $('cut').onmousedown = e => { e.preventDefault(); if (e.button === 0) from = { x: e.clientX, y: e.clientY }; };
+          $('cut').onmousemove = e => { if (from) mark(rect(e)); };
+          $('cut').onmouseup = async e => {
+            if (!from) return;
+            const r = rect(e);
+            from = null;
+            if (r.w < 5 || r.h < 5) return;
+            const img = $('cutimg'), k = img.naturalWidth / img.clientWidth;
+            const c = document.createElement('canvas');
+            c.width = Math.round(r.w * k); c.height = Math.round(r.h * k);
+            c.getContext('2d').drawImage(img, r.x * k, r.y * k, r.w * k, r.h * k, 0, 0, c.width, c.height);
+            endCut();
+            const file = await app.saveShot(c.toDataURL('image/png'));
+            toast(file ? '已複製，並存到 ' + file : '已複製到剪貼簿（存檔失敗）');
+          };
+          $('cut').oncontextmenu = e => { e.preventDefault(); endCut(); };
+          document.addEventListener('keydown', e => { if (e.key === 'Escape') endCut(); });
           $('folder').onclick = async () => { const dir = await app.pickFolder(); if (dir) openFolder(dir); };
           $('toweb').onclick = leaveFolder;
           const startOffice = async name => {
