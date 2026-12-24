@@ -99,7 +99,7 @@ jobs:
                 if (fs.existsSync(authFile())) {
                   if (!match(pw, readAuth())) return false;
                 } else {
-                  if (pw.length < 4) return false;
+                  if (pw.length < 6) return false;
                   writeAuth({ ...seal(pw), hint: safeHint(hint, pw) });
                 }
                 unlocked = true;
@@ -333,7 +333,7 @@ jobs:
             #lock { position:fixed; inset:0; z-index:30; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:#ECE9D8; }
             #lock input { width:260px; }
             #lock { top:20px; }
-            #showhint, #enter, #guest, #hint, #login, #paste { display:none; }
+            #showhint, #guest, #hint, #login, #paste { display:none; }
             #cut { position:fixed; inset:0; z-index:40; display:none; cursor:crosshair; -webkit-app-region:no-drag; overflow:hidden; }
             #cutimg { width:100%; height:100%; display:block; }
             #sel { position:absolute; border:2px solid #316AC5; box-shadow:0 0 0 9999px rgba(0,0,0,.35); width:0; height:0; }
@@ -787,12 +787,12 @@ jobs:
           let first = false;
           app.hasPassword().then(has => {
             first = !has;
-            if (first) { $('locktitle').textContent = '第一次使用，請設定密碼（至少 4 個字）'; $('pw2').hidden = $('hint').hidden = false; $('showhint').hidden = true; $('enter').textContent = '設定並進入'; }
+            if (first) { $('locktitle').textContent = '第一次使用，請設定密碼（至少 6 個字）'; $('pw2').hidden = $('hint').hidden = false; $('showhint').hidden = true; $('enter').textContent = '設定並進入'; }
             $('pw').focus();
           });
           async function enter() {
             const pw = $('pw').value;
-            if (first && (pw.length < 4 || pw !== $('pw2').value)) return $('lockmsg').textContent = '密碼至少 4 個字，兩次要一樣';
+            if (first && (pw.length < 6 || pw !== $('pw2').value)) return $('lockmsg').textContent = '密碼至少 6 個字，兩次要一樣';
             const hint = $('hint').value.trim();
             if (first && hint && hint.toLowerCase().includes(pw.toLowerCase())) return $('lockmsg').textContent = '提示不能包含密碼';
             if (await app.unlock(pw, hint)) return start(false);
