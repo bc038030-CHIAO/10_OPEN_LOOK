@@ -31,6 +31,8 @@ jobs:
           const { app, BrowserWindow, ipcMain, clipboard, Menu, dialog, shell, session, nativeImage } = require('electron');
           const fs = require('fs');
           const path = require('path');
+          // User-Agent 不能含中文，否則下載伺服器會回 400 Bad Request
+          app.userAgentFallback = app.userAgentFallback.replace(/[^\x20-\x7e]+\/\S+ /g, '');
           // 可攜式：登入資料和檔案都放在 EXE 旁邊
           const base = process.env.PORTABLE_EXECUTABLE_DIR;
           const filesDir = base ? path.join(base, '治喬檔案') : undefined;
@@ -209,6 +211,28 @@ jobs:
             });
           });
 
+          // 下載：自動存檔並顯示提示。主人存到「治喬檔案」，訪客存到「下載」
+          const saving = new Set();
+          app.on('session-created', ses => ses.on('will-download', (e, item) => {
+            const tell = text => { if (win && !win.isDestroyed()) win.webContents.send('download', text); };
+            let file = '';
+            try {
+              const dir = (unlocked && filesDir) || app.getPath('downloads');
+              fs.mkdirSync(dir, { recursive: true });
+              const { name, ext } = path.parse(item.getFilename());
+              // 同名檔案加上編號，不蓋掉舊的
+              file = path.join(dir, name + ext);
+              for (let n = 1; fs.existsSync(file) || saving.has(file); n++) file = path.join(dir, name + ' (' + n + ')' + ext);
+              saving.add(file);
+              item.setSavePath(file);
+            } catch (err) { file = ''; }  // 無法指定位置時，改由系統詢問存檔位置
+            tell('開始下載：' + item.getFilename());
+            item.once('done', (ev, state) => {
+              saving.delete(file);
+              tell(state === 'completed' ? '下載完成：' + item.getSavePath() : '下載失敗：' + item.getFilename());
+            });
+          }));
+
           app.on('window-all-closed', () => app.quit());
           END_OF_FILE
           cat > preload.js <<'END_OF_FILE'
@@ -228,6 +252,7 @@ jobs:
             office: name => ipcRenderer.invoke('office', name),
             openOffice: () => ipcRenderer.invoke('openOffice'),
             search: (kind, value) => ipcRenderer.send('search', kind, value),
+            onDownload: fn => ipcRenderer.on('download', (e, text) => fn(text)),
             onBookmark: fn => ipcRenderer.on('bookmark', (e, b) => fn(b))
           });
           END_OF_FILE
@@ -744,6 +769,7 @@ jobs:
           $('badd').onclick = () => { add('bookmarks', $('bn').value, $('bu').value); $('bn').value = $('bu').value = ''; };
           $('hadd').onclick = () => { add('homes', $('hn').value, $('hu').value); $('hn').value = $('hu').value = ''; };
           app.onBookmark(b => add('bookmarks', b.name, b.url));
+          app.onDownload(toast);
 
           // 把連結拖到 ☆ 或書籤列加入書籤
           const dropLink = e => {
