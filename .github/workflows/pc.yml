@@ -138,6 +138,8 @@ jobs:
             return out;
           }
           // 新電腦第一次登入：把帳號的 Cookie 放回去
+          // 匯入用的資料檔：還沒登入過是 seed.bin，登入過是備份 seed.bin.bak
+          const seedIn = dir => ['seed.bin', 'seed.bin.bak'].map(n => path.join(dir, n)).find(f => fs.existsSync(f));
           async function restoreSeed(pw) {
             if (!fs.existsSync(seedFile())) return;
             const buf = fs.readFileSync(seedFile());
@@ -154,7 +156,7 @@ jobs:
               await ses.cookies.flushStore();
             }
             pendingLists = seed.lists;
-            fs.rmSync(seedFile());
+            fs.renameSync(seedFile(), seedFile() + '.bak');  // 保留備份，之後還能匯入
           }
           let pendingLists = null;
           app.whenReady().then(() => {
@@ -202,15 +204,15 @@ jobs:
               const r = await dialog.showOpenDialog(win, { title: '選擇要匯入的打包資料夾（治喬資料，或其外層資料夾）', properties: ['openDirectory'] });
               if (r.canceled) return null;
               let dir = r.filePaths[0];
-              if (!fs.existsSync(path.join(dir, 'seed.bin')) && fs.existsSync(path.join(dir, '治喬資料', 'seed.bin'))) dir = path.join(dir, '治喬資料');
-              if (!fs.existsSync(path.join(dir, 'seed.bin'))) return { error: '這個資料夾不是打包出來的治喬資料（缺少 seed.bin）' };
+              if (!seedIn(dir) && seedIn(path.join(dir, '治喬資料'))) dir = path.join(dir, '治喬資料');
+              if (!seedIn(dir)) return { error: '這個資料夾不是打包出來的治喬資料（缺少 seed.bin）' };
               return { dir };
             });
             ipcMain.handle('importPack', async (e, dir, pw) => {
               if (!unlocked) return { error: '請先登入' };
               const dst = app.getPath('userData');
               try {
-                const seed = openBox(fs.readFileSync(path.join(dir, 'seed.bin')), pw);
+                const seed = openBox(fs.readFileSync(seedIn(dir)), pw);
                 for (let i = 0; i < 25; i++) {
                   const from = path.join(dir, 'Partitions', 'account-' + i);
                   if (!fs.existsSync(from)) continue;
