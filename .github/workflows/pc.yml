@@ -994,7 +994,7 @@ jobs:
             { name: '📂 開啟 Office 檔案…', run: () => app.openOffice() },
             { name: '🌐 網頁版 Office（在目前分頁）', url: 'https://www.office.com' }
           ]);
-          $('star').onclick = () => { if (folders[current]) return; add('bookmarks', views[current].getTitle(), urls[current]); $('star').textContent = '✅ 最愛'; setTimeout(() => $('star').textContent = '❤️ 最愛', 1000); };
+          $('star').onclick = () => { if (folders[current]) return; add('bookmarks', views[current].getTitle(), urls[current]); $('star').textContent = '✅ 最愛'; setTimeout(() => $('star').textContent = '⭐ 最愛', 1000); };
           $('badd').onclick = () => { add('bookmarks', $('bn').value, $('bu').value); $('bn').value = $('bu').value = ''; };
           $('hadd').onclick = () => { add('homes', $('hn').value, $('hu').value); $('hn').value = $('hu').value = ''; };
           app.onBookmark(b => add('bookmarks', b.name, b.url));
@@ -1029,7 +1029,19 @@ jobs:
             app.relaunch();
           }
           $('allmarks').onclick = () => openMenu($('allmarks'), [...lists.bookmarks, { name: '✏️ 編輯', run: () => $('panel').classList.toggle('on') }]);
-          $('aboutbtn').onclick = () => openMenu($('aboutbtn'), [...(guest ? [] : [{ name: '📦 打包', run: () => app.pack(lists) }, { name: '📥 匯入', run: importPack }]), { name: 'ℹ️ 版本', run: () => app.about(VER, BUILD_DATE) }]);
+          // 關於：按一下只有版本；長按 10 秒才出現備份、還原
+          let aboutTimer, aboutLong = false;
+          const aboutMenu = full => openMenu($('aboutbtn'), [...(full ? [{ name: '📦 備份', run: () => app.pack(lists) }, { name: '📥 還原', run: importPack }] : []), { name: 'ℹ️ 版本', run: () => app.about(VER, BUILD_DATE) }]);
+          $('aboutbtn').onmousedown = e => {
+            aboutLong = false;
+            if (e.button !== 0 || guest) return;
+            aboutTimer = setTimeout(() => { aboutLong = true; closeMenu(); aboutMenu(true); }, 10000);
+          };
+          $('aboutbtn').onmouseup = $('aboutbtn').onmouseleave = () => clearTimeout(aboutTimer);
+          $('aboutbtn').onclick = () => {
+            if (aboutLong) { aboutLong = false; return; }
+            aboutMenu(false);
+          };
           $('more').onclick = () => openMenu($('more'), hidden);
           window.addEventListener('resize', drawBar);
           document.addEventListener('mousedown', e => { if (!e.target.closest('#menu, #aboutbtn, #allmarks, #more, #office, #print')) closeMenu(); });
