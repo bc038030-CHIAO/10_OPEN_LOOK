@@ -881,7 +881,9 @@ jobs:
             show(current);
           }
 
+          const used = [], crashes = [];
           function show(i) {
+            used[current] = used[i] = Date.now();
             current = i;
             // 先放掉舊分頁的輸入焦點，中文輸入法才不會卡在英文
             views.forEach(v => v && v.blur());
@@ -907,6 +909,13 @@ jobs:
               w.addEventListener('did-navigate-in-page', remember);
               w.addEventListener('ipc-message', e => { if (e.channel === 'search') app.search(...e.args); });
               w.addEventListener('focus', closeMenu);
+              // 網頁當掉就自動重新載入（1 分鐘內最多 3 次，避免一直重開）
+              w.addEventListener('render-process-gone', e => {
+                if (e.details.reason === 'clean-exit' || views[i] !== w) return;
+                w.remove(); views[i] = null;
+                crashes[i] = (crashes[i] || []).filter(t => Date.now() - t < 60000).concat(Date.now());
+                if (i === current && !folders[i] && crashes[i].length <= 3) setTimeout(() => { if (current === i && !views[i]) show(i); }, 1000);
+              });
               $('box').appendChild(w);
               views[i] = w;
             }
@@ -1021,6 +1030,30 @@ jobs:
             views.forEach((v, k) => { if (v && k !== current) { v.remove(); views[k] = null; n++; } });
             toast('已釋放 ' + n + ' 個分頁');
           };
+          // 自動釋放：只關閉閒置分頁的網頁畫面，下次點到重新載入；不清除 Cookie、密碼或任何登入資料
+          const IDLE = 20 * 60000, KEEP = 10;  // 閒置 20 分鐘就釋放；開著超過 10 頁時，先釋放最久沒用的
+          let downloading = 0;
+          app.onDownload(text => { if (text.startsWith('下載中：')) downloading = Date.now(); });
+          // 有打了還沒送出的文字，或正在播放影音，就保留
+          const BUSY = `[...document.querySelectorAll('textarea, input')].some(e => ['text', 'textarea', 'email', 'search', 'url', 'tel', 'number'].includes(e.type) && e.value !== e.defaultValue)
+            || [...document.querySelectorAll('[contenteditable]:not([contenteditable="false"])')].some(e => e.innerText.trim())
+            || [...document.querySelectorAll('video, audio')].some(m => !m.paused)`;
+          async function autoFree() {
+            if (Date.now() - downloading < 120000) return;  // 下載中先不動
+            used[current] = Date.now();
+            const old = views.map((v, k) => k).filter(k => views[k] && k !== current).sort((a, b) => used[a] - used[b]);
+            let open = old.length + (views[current] ? 1 : 0);
+            for (const k of old) {
+              const v = views[k], idle = Date.now() - used[k];
+              if (!v || (idle < IDLE && (open <= KEEP || idle < 60000))) continue;
+              try {
+                if (v.isLoading() || v.isCurrentlyAudible() || await v.executeJavaScript(BUSY)) continue;
+              } catch (e) { continue; }
+              if (k === current || views[k] !== v) continue;
+              v.remove(); views[k] = null; open--;
+            }
+          }
+          setInterval(autoFree, 60000);
           $('shot').onclick = () => { closeMenu(); app.snip(); };
           $('cut').onmousedown = e => { e.preventDefault(); if (e.button === 0) from = { x: e.clientX, y: e.clientY }; };
           $('cut').onmousemove = e => { if (from) mark(rect(e)); };
