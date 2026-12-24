@@ -55,7 +55,8 @@ jobs:
                   targetSdk 34
                   versionCode Integer.parseInt(System.getenv('CODE'))
                   versionName System.getenv('VER')
-                  resValue 'string', 'banner', "治喬視窗\u3000V${System.getenv('VER')}\u00a0\u00a0\u00a0\u00a0\u00a0${System.getenv('BUILD_DATE')}"
+                  resValue 'string', 'banner', "治喬視窗"
+                  resValue 'string', 'build_date', System.getenv('BUILD_DATE')
               }
               signingConfigs {
                   release {
@@ -253,9 +254,12 @@ jobs:
                       menu.getMenu().add("打包");
                       menu.getMenu().add("還原帳號登入");
                       menu.getMenu().add("匯入電腦版");
+                      menu.getMenu().add("開發者資訊");
                       menu.setOnMenuItemClickListener(item -> {
                           String t = item.getTitle().toString();
-                          if (t.equals("匯入電腦版")) {
+                          if (t.equals("開發者資訊")) {
+                              showDeveloperPage();
+                          } else if (t.equals("匯入電腦版")) {
                               android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
                               i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
                               i.setType("*/*");
@@ -412,6 +416,44 @@ jobs:
                   }
                   for (WebView v : views.values()) v.setVisibility(v == w ? View.VISIBLE : View.GONE);
                   url.setText(prefs.getString("page" + i, "https://claude.ai"));
+              }
+
+              // ── 開發者資訊頁面（按返回鍵或「關閉」離開）──
+              void showDeveloperPage() {
+                  String version = "?", webview = "?";
+                  long code = 0;
+                  try {
+                      android.content.pm.PackageInfo me = getPackageManager().getPackageInfo(getPackageName(), 0);
+                      version = me.versionName;
+                      code = android.os.Build.VERSION.SDK_INT >= 28 ? me.getLongVersionCode() : me.versionCode;
+                      android.content.pm.PackageInfo engine = WebViewCompat.getCurrentWebViewPackage(this);
+                      if (engine != null) webview = engine.versionName;
+                  } catch (Exception e) { }
+                  android.app.Dialog dialog = new android.app.Dialog(this, android.R.style.Theme_DeviceDefault_Light_NoActionBar);
+                  LinearLayout page = new LinearLayout(this);
+                  page.setOrientation(LinearLayout.VERTICAL);
+                  page.setFitsSystemWindows(true);
+                  int pad = (int) (24 * getResources().getDisplayMetrics().density);
+                  page.setPadding(pad, pad, pad, pad);
+                  TextView info = new TextView(this);
+                  info.setTextSize(16);
+                  info.setLineSpacing(0, 1.5f);
+                  info.setTextIsSelectable(true); // 可以長按複製
+                  info.setText("開發者資訊\n\n"
+                          + "名稱：治喬視窗\n"
+                          + "版本：V" + version + "\n"
+                          + "打包日期：" + getString(R.string.build_date) + "\n"
+                          + "內部編號：" + code + "\n"
+                          + "套件名稱：" + getPackageName() + "\n"
+                          + "Android 版本：" + android.os.Build.VERSION.RELEASE + "\n"
+                          + "WebView 版本：" + webview);
+                  Button close = new Button(this);
+                  close.setText("關閉");
+                  close.setOnClickListener(v -> dialog.dismiss());
+                  page.addView(info, new LinearLayout.LayoutParams(-1, 0, 1));
+                  page.addView(close, new LinearLayout.LayoutParams(-1, -2));
+                  dialog.setContentView(page);
+                  dialog.show();
               }
 
               // ── 下載：一般網址交給系統下載器；blob / data 由 App 自己存檔 ──
