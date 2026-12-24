@@ -62,7 +62,7 @@ jobs:
           if (!app.requestSingleInstanceLock()) app.quit();
           let win;
           // 登入權：unlocked = 主人模式；否則是訪客
-          let unlocked = true;  // 無密碼版
+          let unlocked = false;
           const searchWins = new Set();
           const crypto = require('crypto');
           const authFile = () => path.join(app.getPath('userData'), 'auth.json');
@@ -153,6 +153,8 @@ jobs:
             win = new BrowserWindow({
               width: 1200, height: 850, backgroundColor: '#ffffff',
               title: '治喬視窗', icon: path.join(__dirname, 'icon.png'),
+                  // 灰色條當標題列，右邊保留縮小、放大、關閉按鈕
+                  titleBarStyle: 'hidden', titleBarOverlay: { color: '#F3F3F3', symbolColor: '#000000', height: 20 },
               webPreferences: { preload: path.join(__dirname, 'preload.js'), webviewTag: true }
             });
             win.webContents.on('will-attach-webview', (e, prefs, params) => {
@@ -318,18 +320,28 @@ jobs:
             #tabs button { flex:1 1 0; padding-left:2px; padding-right:2px; font-size:12px; }
             #lock { position:fixed; inset:0; z-index:30; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:#ECE9D8; }
             #lock input { width:260px; }
+            #lock { top:20px; }
+            #showhint, #enter, #guest, #hint { display:none; }
             #caps { color:#B35C00; }
             #lockmsg { color:#B00020; min-height:1.4em; }
             .file b { height:96px; line-height:96px; }
             .file img { max-width:96px; max-height:96px; vertical-align:middle; }
             /* 標題列：和手機版一樣的綠色細條 */
             #title { padding:0; font-size:12px; line-height:15px; color:#fff; font-weight:normal; text-shadow:none; background:linear-gradient(90deg,#4ADE80,#16A34A); }
+            #title { -webkit-app-region:drag; text-align:left; padding-left:28px; height:20px; line-height:20px; color:#333; background:url(icon.png) 8px center/14px no-repeat, #F3F3F3; }
+            /* 按鍵高度貼近文字 */
+            button, .bar button, #marksbar button, #marksbar #chips button { height:20px; padding:0 8px; line-height:18px; font-size:12px; }
+            #tabs { padding-top:3px; }
+            #tabs button { height:20px; padding:0 2px; }
+            #tabs button.on { height:22px; padding-top:0; margin-top:-2px; }
+            .bar input { height:20px; box-sizing:border-box; padding:0 5px; font-size:12px; }
+            .bar, #marksbar { padding:2px 8px; }
           </style>
           </head>
           <body>
           <div id="lock">
             <h3 id="locktitle">請輸入密碼</h3>
-            <input id="pw" type="password" placeholder="密碼">
+            <input id="pw" type="password" placeholder="密碼（輸入後按 Enter）">
             <input id="pw2" type="password" placeholder="再輸入一次" hidden>
             <input id="hint" maxlength="100" placeholder="密碼提示（可不填，訪客也看得到）" hidden>
             <button id="eye" type="button">👁 顯示密碼</button>
@@ -355,7 +367,7 @@ jobs:
             <input id="query" placeholder="搜尋：可拖文字或圖片到這">
             <button id="login">登入頁</button>
             <button id="paste">貼上登入連結</button>
-            <button id="lockbtn">🔒 鎖定</button>
+            <button id="lockbtn">🔒 登出</button>
           </div>
           <div id="marksbar">
             <button id="allmarks">📁 全部書籤 ▾</button>
@@ -686,7 +698,7 @@ jobs:
             guest = asGuest;
             $('lock').style.display = 'none';
             $('folder').hidden = guest;
-            $('lockbtn').textContent = guest ? '🔑 主人登入' : '🔒 鎖定';
+            $('lockbtn').textContent = guest ? '🔑 主人登入' : '🔒 登出';
             loadLists();
             tabs.forEach((t, i) => { folders[i] = i === LAST ? null : store.getItem('folder' + i); label(i); });
             draw();
@@ -721,9 +733,6 @@ jobs:
           // 第一次使用要先設定密碼，訪客也可以直接進入
           $('guest').onclick = () => start(true);
           $('lockbtn').onclick = () => app.lock();
-          // 無密碼版：直接進入主人模式
-          start(false);
-          $('lockbtn').hidden = true;
           </script>
           </body>
           </html>
