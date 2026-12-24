@@ -195,7 +195,7 @@ jobs:
           public class MainActivity extends Activity {
               static final String FIXED = "https://github.com/login"; // 最後一個分頁固定開這個網站
               static final int COUNT = 15, MAX_ALIVE = 8; // 同時保留在記憶體的分頁數
-              static final int REQ_FILE = 1, REQ_EXPORT = 2, REQ_IMPORT = 3, REQ_PC = 4;
+              static final int REQ_FILE = 1, REQ_EXPORT = 2, REQ_IMPORT = 3, REQ_PC = 4, REQ_OPEN = 5;
               // 匯出/匯入時跳過的資料夾：都是快取、不是登入資訊，跳過才能把檔案「瘦身」
               static final Set<String> SKIP_DIRS = new HashSet<>(Arrays.asList(
                       "Cache", "GPUCache", "Code Cache", "ShaderCache", "GrShaderCache",
@@ -345,6 +345,9 @@ jobs:
                       String name = "治喬視窗-" + (current + 1) + "-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmm").format(new java.util.Date());
                       ((android.print.PrintManager) getSystemService(PRINT_SERVICE)).print(name, page.createPrintDocumentAdapter(name), null);
                   });
+                  Button open = new Button(this);
+                  open.setText("開啟");
+                  open.setOnClickListener(v -> browseFiles());
                   Button translate = new Button(this);
                   translateButton = translate;
                   translate.setText("翻譯");
@@ -380,7 +383,8 @@ jobs:
                   bar.addView(reload, new LinearLayout.LayoutParams(-2, rowH));
                   bar.addView(translate, new LinearLayout.LayoutParams(-2, rowH));
                   bar.addView(print, new LinearLayout.LayoutParams(-2, rowH));
-                  for (Button b : new Button[]{back, forward, reload, translate, print}) {
+                  bar.addView(open, new LinearLayout.LayoutParams(-2, rowH));
+                  for (Button b : new Button[]{back, forward, reload, translate, print, open}) {
                       b.setTextSize(12);
                       b.setMinHeight(0);
                       b.setMinimumHeight(0);
@@ -388,7 +392,7 @@ jobs:
                   }
                   reload.setMinWidth(0);
                   reload.setMinimumWidth(0);
-                  for (Button b : new Button[]{back, forward, translate, print}) { b.setMinWidth(0); b.setMinimumWidth(0); }
+                  for (Button b : new Button[]{back, forward, translate, print, open}) { b.setMinWidth(0); b.setMinimumWidth(0); }
                   box = new FrameLayout(this);
                   root.addView(title);
                   root.addView(tabs);
@@ -711,13 +715,99 @@ jobs:
                               r.setMimeType(mime);
                               r.setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
                               r.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, name);
-                              ((android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+                              watchDownloads();
+                              long id = ((android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+                              pendingDownloads.put(id, name);
                               Toast.makeText(this, "開始下載：" + name, Toast.LENGTH_SHORT).show();
                           } catch (Exception e) {
                               Toast.makeText(this, "下載失敗：" + e.getMessage(), Toast.LENGTH_LONG).show();
                           }
                       }
                   });
+              }
+
+              // ── 下載完成：可以直接開啟檔案，或開啟它所在的「下載」位置 ──
+              final java.util.HashMap<Long, String> pendingDownloads = new java.util.HashMap<>();
+              android.content.BroadcastReceiver downloadDone;
+
+              void watchDownloads() {
+                  if (downloadDone != null) return;
+                  downloadDone = new android.content.BroadcastReceiver() {
+                      @Override public void onReceive(android.content.Context c, android.content.Intent intent) {
+                          long id = intent.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID, -1);
+                          String name = pendingDownloads.remove(id);
+                          if (name == null) return;
+                          android.app.DownloadManager dm = (android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+                          android.net.Uri file = dm.getUriForDownloadedFile(id); // 失敗時是 null
+                          if (file == null) Toast.makeText(c, "下載失敗：" + name, Toast.LENGTH_LONG).show();
+                          else askOpen(name, file, dm.getMimeTypeForDownloadedFile(id));
+                      }
+                  };
+                  android.content.IntentFilter filter = new android.content.IntentFilter(android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+                  if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(downloadDone, filter, android.content.Context.RECEIVER_EXPORTED);
+                  else registerReceiver(downloadDone, filter);
+              }
+
+              void askOpen(String name, android.net.Uri file, String mime) {
+                  if (isFinishing()) return;
+                  new android.app.AlertDialog.Builder(this)
+                          .setTitle("下載完成")
+                          .setMessage(name + "\n\n位置：「下載」資料夾")
+                          .setPositiveButton("開啟檔案", (d, w) -> openFile(name, file, mime))
+                          .setNeutralButton("開啟位置", (d, w) -> openFolder())
+                          .setNegativeButton("關閉", null)
+                          .show();
+              }
+
+              void openFile(String name, android.net.Uri file, String mime) {
+                  // 網站給的類型不明確時，改用副檔名判斷
+                  if (mime == null || mime.isEmpty() || mime.equals("application/octet-stream")) {
+                      String ext = name.substring(name.lastIndexOf('.') + 1).toLowerCase(java.util.Locale.ROOT);
+                      mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+                      if (mime == null) mime = "*/*";
+                  }
+                  android.content.Intent view = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+                  view.setDataAndType(file, mime);
+                  view.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                  try {
+                      startActivity(view);
+                  } catch (Exception e) {
+                      Toast.makeText(this, "手機裡沒有能開這種檔案的 App", Toast.LENGTH_LONG).show();
+                  }
+              }
+
+              void openFolder() {
+                  try {
+                      startActivity(new android.content.Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS));
+                  } catch (Exception e) {
+                      Toast.makeText(this, "請用檔案管理 App 打開「下載」資料夾", Toast.LENGTH_LONG).show();
+                  }
+              }
+
+              @Override protected void onDestroy() {
+                  if (downloadDone != null) unregisterReceiver(downloadDone);
+                  super.onDestroy();
+              }
+
+              // 打開系統的資料夾畫面，點哪個檔案就用手機裡的 App 開啟
+              void browseFiles() {
+                  android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
+                  i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+                  i.setType("*/*");
+                  try {
+                      startActivityForResult(i, REQ_OPEN);
+                  } catch (android.content.ActivityNotFoundException e) {
+                      Toast.makeText(this, "這支手機打不開系統資料夾", Toast.LENGTH_LONG).show();
+                  }
+              }
+
+              void openPicked(android.net.Uri file) {
+                  String name = "";
+                  try (android.database.Cursor c = getContentResolver().query(file,
+                          new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                      if (c != null && c.moveToFirst()) name = String.valueOf(c.getString(0));
+                  } catch (Exception e) { }
+                  openFile(name, file, getContentResolver().getType(file));
               }
 
               String safeName(String name) {
@@ -739,6 +829,7 @@ jobs:
                           name = "下載-" + stamp + (ext == null ? "" : "." + ext);
                       }
                       name = safeName(name);
+                      android.net.Uri saved;
                       if (android.os.Build.VERSION.SDK_INT >= 29) {
                           android.content.ContentValues values = new android.content.ContentValues();
                           values.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
@@ -747,6 +838,7 @@ jobs:
                           try (OutputStream out = getContentResolver().openOutputStream(target)) {
                               out.write(bytes);
                           }
+                          saved = target;
                       } else {
                           File dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
                           dir.mkdirs();
@@ -755,8 +847,12 @@ jobs:
                           try (FileOutputStream out = new FileOutputStream(file)) {
                               out.write(bytes);
                           }
+                          name = file.getName();
+                          android.app.DownloadManager dm = (android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+                          saved = dm.getUriForDownloadedFile(dm.addCompletedDownload(name, name, true, mime,
+                                  file.getAbsolutePath(), bytes.length, false));
                       }
-                      Toast.makeText(this, "已存到「下載」資料夾：" + name, Toast.LENGTH_LONG).show();
+                      askOpen(name, saved, mime);
                   } catch (Exception e) {
                       Toast.makeText(this, "下載失敗：" + e.getMessage(), Toast.LENGTH_LONG).show();
                   }
@@ -765,6 +861,10 @@ jobs:
               // 選完檔案交回網頁；取消時也要回傳 null，否則下次點上傳會沒反應
               @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
                   super.onActivityResult(request, result, data);
+                  if (request == REQ_OPEN) {
+                      if (result == RESULT_OK && data != null && data.getData() != null) openPicked(data.getData());
+                      return;
+                  }
                   if (request == REQ_EXPORT) {
                       if (result == RESULT_OK && data != null && data.getData() != null) exportAccounts(data.getData());
                       return;
