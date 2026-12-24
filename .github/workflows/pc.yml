@@ -250,6 +250,10 @@ jobs:
             });
             // 截圖：先抓整個視窗畫面，框選後複製到剪貼簿並存成 PNG
             ipcMain.handle('capture', async () => unlocked ? (await win.webContents.capturePage()).toDataURL() : '');
+            // 把鍵盤焦點拿回工具列（網頁或對話框有時會卡住焦點，造成打不進字）
+            ipcMain.on('refocus', (e, hard) => { if (hard) win.blur(); win.focus(); win.webContents.focus(); });
+            // 開啟 Windows 內建的剪取工具
+            ipcMain.on('snip', () => shell.openExternal('ms-screenclip:'));
             ipcMain.handle('saveShot', async (e, data) => {
               if (!unlocked) return '';
               const img = nativeImage.createFromDataURL(data);
@@ -387,6 +391,8 @@ jobs:
             hint: () => ipcRenderer.invoke('hint'),
             unlock: (pw, hint) => ipcRenderer.invoke('unlock', pw, hint),
             lock: () => ipcRenderer.invoke('lock'),
+            refocus: hard => ipcRenderer.send('refocus', hard),
+            snip: () => ipcRenderer.send('snip'),
             capture: () => ipcRenderer.invoke('capture'),
             saveShot: data => ipcRenderer.invoke('saveShot', data),
             readClip: () => ipcRenderer.invoke('clip'),
@@ -464,7 +470,7 @@ jobs:
             #chips button { border-color:transparent; background:transparent; max-width:180px; overflow:hidden; text-overflow:ellipsis; flex:none; }
             #chips button:hover { background:#F6DC8C; }
             #chips em { font-size:13px; color:#8A7440; }
-            #menu { position:fixed; z-index:20; display:none; min-width:220px; max-width:420px; max-height:70vh; overflow:auto; background:#FFF8E0; border:1px solid #B8933F; box-shadow:0 4px 12px rgba(0,0,0,.25); padding:4px 0; }
+            #menu { position:fixed; z-index:20; display:none; min-width:0; max-width:420px; max-height:70vh; overflow:auto; background:#FFF8E0; border:1px solid #B8933F; box-shadow:0 4px 12px rgba(0,0,0,.25); padding:0; }
             #menu div { padding:6px 14px; font-size:14px; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
             #menu div:hover { background:#F6DC8C; }
             #tabs button { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; min-width:0; }
@@ -525,14 +531,16 @@ jobs:
             #tabs button { height:20px; padding:0 2px; }
             #tabs button.on { height:22px; padding-top:0; margin-top:-2px; }
             .bar input { height:20px; box-sizing:border-box; padding:0 5px; font-size:12px; }
-            .bar, #marksbar { padding:2px 8px; }
+            .bar, #marksbar { padding:1px 2px; gap:2px; }
+            .bar button, #allmarks { padding:0 4px; }
+            #tabs { padding-left:2px; padding-right:2px; }
             /* 編輯頁和下拉選單：字體、高度比照工具列 */
             #panel { padding:4px 8px; font-size:12px; }
             #panel h3 { font-size:12px; margin:6px 0 4px; padding-bottom:2px; }
             #panel .item { height:20px; margin:2px 0; padding:0 8px; }
             #panel .add { margin-top:4px; gap:4px; }
             #panel input { height:20px; box-sizing:border-box; padding:0 5px; font-size:12px; }
-            #menu div { padding:2px 12px; font-size:12px; line-height:18px; }
+            #menu div { padding:1px 6px; font-size:12px; line-height:18px; }
           </style>
           </head>
           <body>
@@ -558,7 +566,7 @@ jobs:
             <button id="home">🏠 首頁</button>
             <button id="homemenu" title="選擇首頁">▾</button>
             <input id="url">
-            <button id="star" title="加入書籤（也可把連結拖到這裡）">☆</button>
+            <button id="star" title="加入書籤（也可把連結拖到這裡）">⭐ 最愛</button>
             <button id="office">Office ▾</button>
             <input id="query" placeholder="搜尋：可拖文字或圖片到這">
             <button id="login">登入頁</button>
@@ -686,7 +694,7 @@ jobs:
               if (b.getBoundingClientRect().right > right + 1) { b.style.visibility = 'hidden'; hidden.push(lists.bookmarks[n]); }
             });
             $('more').style.display = hidden.length ? '' : 'none';
-            if (!lists.bookmarks.length) box.innerHTML = '<em>按 ☆ 或把連結拖到這裡加入書籤</em>';
+            if (!lists.bookmarks.length) box.innerHTML = '<em>按 ⭐ 最愛 或把連結拖到這裡加入書籤</em>';
           }
 
           function draw() {
@@ -839,6 +847,16 @@ jobs:
             }
             views[current].src = u;
           };
+          // 點輸入框時把焦點從網頁拿回來；對話框關掉後也重新取得焦點
+          document.addEventListener('mousedown', e => {
+            if (!e.target.matches('input')) return;
+            views.forEach(v => v && v.blur());
+            app.refocus(false);
+            setTimeout(() => e.target.focus(), 0);
+          }, true);
+          const rawAlert = window.alert.bind(window), rawConfirm = window.confirm.bind(window);
+          window.alert = m => { rawAlert(m); app.refocus(true); };
+          window.confirm = m => { const ok = rawConfirm(m); app.refocus(true); return ok; };
           $('url').onfocus = () => $('url').select();
           $('url').onkeydown = e => {
             const s = $('url').value.trim();
@@ -874,7 +892,7 @@ jobs:
           }
           $('home').onmousedown = e => {
             longPressed = false;
-            if (e.button === 0) pressTimer = setTimeout(askSetHome, 5000);
+            if (e.button === 0) pressTimer = setTimeout(askSetHome, 3000);
           };
           $('home').onmouseup = $('home').onmouseleave = () => clearTimeout(pressTimer);
           $('home').onclick = () => {
@@ -900,16 +918,7 @@ jobs:
             views.forEach((v, k) => { if (v && k !== current) { v.remove(); views[k] = null; n++; } });
             toast('已釋放 ' + n + ' 個分頁');
           };
-          $('shot').onclick = async () => {
-            closeMenu();
-            const data = await app.capture();
-            if (!data) return;
-            $('cutimg').src = data;
-            await $('cutimg').decode();
-            mark({ x: 0, y: 0, w: 0, h: 0 });
-            $('cut').style.display = 'block';
-            toast('拖曳框選範圍；Esc 或右鍵取消');
-          };
+          $('shot').onclick = () => { closeMenu(); app.snip(); };
           $('cut').onmousedown = e => { e.preventDefault(); if (e.button === 0) from = { x: e.clientX, y: e.clientY }; };
           $('cut').onmousemove = e => { if (from) mark(rect(e)); };
           $('cut').onmouseup = async e => {
@@ -938,7 +947,7 @@ jobs:
             { name: '📂 開啟 Office 檔案…', run: () => app.openOffice() },
             { name: '🌐 網頁版 Office（在目前分頁）', url: 'https://www.office.com' }
           ]);
-          $('star').onclick = () => { if (folders[current]) return; add('bookmarks', views[current].getTitle(), urls[current]); $('star').textContent = '★'; setTimeout(() => $('star').textContent = '☆', 1000); };
+          $('star').onclick = () => { if (folders[current]) return; add('bookmarks', views[current].getTitle(), urls[current]); $('star').textContent = '✅ 最愛'; setTimeout(() => $('star').textContent = '❤️ 最愛', 1000); };
           $('badd').onclick = () => { add('bookmarks', $('bn').value, $('bu').value); $('bn').value = $('bu').value = ''; };
           $('hadd').onclick = () => { add('homes', $('hn').value, $('hu').value); $('hn').value = $('hu').value = ''; };
           app.onBookmark(b => add('bookmarks', b.name, b.url));
@@ -973,7 +982,7 @@ jobs:
             app.relaunch();
           }
           $('allmarks').onclick = () => openMenu($('allmarks'), [...lists.bookmarks, { name: '✏️ 編輯', run: () => $('panel').classList.toggle('on') }]);
-          $('aboutbtn').onclick = () => openMenu($('aboutbtn'), [...(guest ? [] : [{ name: '📦 打包帶走', run: () => app.pack(lists) }, { name: '📥 匯入帳號', run: importPack }]), { name: 'ℹ️ 版本資訊', run: () => app.about(VER, BUILD_DATE) }]);
+          $('aboutbtn').onclick = () => openMenu($('aboutbtn'), [...(guest ? [] : [{ name: '📦 打包', run: () => app.pack(lists) }, { name: '📥 匯入帳號', run: importPack }]), { name: 'ℹ️ 版本資訊', run: () => app.about(VER, BUILD_DATE) }]);
           $('more').onclick = () => openMenu($('more'), hidden);
           $('homemenu').onclick = () => openMenu($('homemenu'), lists.homes);
           window.addEventListener('resize', drawBar);
