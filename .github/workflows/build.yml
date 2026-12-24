@@ -102,7 +102,7 @@ jobs:
           import java.util.LinkedHashMap;
 
           public class MainActivity extends Activity {
-              static final String FIXED = "https://github.com/"; // 最後一個分頁固定開這個網站
+              static final String FIXED = "https://github.com/login"; // 最後一個分頁固定開這個網站
               static final int COUNT = 15, MAX_ALIVE = 8; // 同時保留在記憶體的分頁數
               final LinkedHashMap<Integer, WebView> views = new LinkedHashMap<>(16, 0.75f, true);
               FrameLayout box;
@@ -167,6 +167,13 @@ jobs:
                   reload.setText("↻ 重整");
                   url.setTextSize(13);
                   url.setPadding(12, 0, 12, 0);
+                  Button back = new Button(this), forward = new Button(this);
+                  back.setText("◀");
+                  forward.setText("▶");
+                  back.setOnClickListener(v -> { if (views.get(current).canGoBack()) views.get(current).goBack(); });
+                  forward.setOnClickListener(v -> { if (views.get(current).canGoForward()) views.get(current).goForward(); });
+                  bar.addView(back, new LinearLayout.LayoutParams(-2, rowH));
+                  bar.addView(forward, new LinearLayout.LayoutParams(-2, rowH));
                   bar.addView(url, new LinearLayout.LayoutParams(0, rowH, 1));
                   bar.addView(reload, new LinearLayout.LayoutParams(-2, rowH));
                   LinearLayout tools = new LinearLayout(this);
@@ -183,7 +190,7 @@ jobs:
                       if (m.find()) views.get(current).loadUrl(m.group().split("[\\r\\n]")[0]);
                       else Toast.makeText(this, "請先到信箱長按登入按鈕，選「複製連結」", Toast.LENGTH_LONG).show();
                   });
-                  for (Button b : new Button[]{reload, home, paste}) {
+                  for (Button b : new Button[]{back, forward, reload, home, paste}) {
                       b.setTextSize(12);
                       b.setMinHeight(0);
                       b.setMinimumHeight(0);
@@ -191,6 +198,7 @@ jobs:
                   }
                   reload.setMinWidth(0);
                   reload.setMinimumWidth(0);
+                  for (Button b : new Button[]{back, forward}) { b.setMinWidth(0); b.setMinimumWidth(0); }
                   tools.addView(home, new LinearLayout.LayoutParams(0, rowH, 1));
                   tools.addView(paste, new LinearLayout.LayoutParams(0, rowH, 2));
                   box = new FrameLayout(this);
