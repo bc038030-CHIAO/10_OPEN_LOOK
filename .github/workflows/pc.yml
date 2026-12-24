@@ -107,12 +107,12 @@ jobs:
               else if (x.isFile()) fs.copyFileSync(a, b);
             }
           }
-          // 程式執行中，暫存檔可能在複製途中被換掉（ENOENT）：整個資料夾重新複製，最多 10 次
+          // 程式執行中，暫存檔可能被換掉（ENOENT）或占用中（EBUSY、EPERM）：整個資料夾重新複製，最多 20 次
           async function copyLive(from, to) {
             for (let n = 1; ; n++) {
               try { fs.rmSync(to, { recursive: true, force: true }); copyLogin(from, to); return; }
               catch (err) {
-                if (err.code !== 'ENOENT' || n >= 10) throw err;
+                if (!['ENOENT', 'EBUSY', 'EPERM'].includes(err.code) || n >= 20) throw err;
                 await new Promise(r => setTimeout(r, 500));
               }
             }
