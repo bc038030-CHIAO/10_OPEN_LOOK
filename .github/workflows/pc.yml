@@ -1,1 +1,1287 @@
+name: build-pc
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/pc.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 第 1 次打包 = V3.3.0，之後是 3.3.1、3.3.2…（數這個時間之後打包了幾次）
+          N=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pc.yml/runs?created=%3E%3D2026-12-24T07:37:09Z&per_page=1" --jq .total_count)
+          if [ "$N" -lt 1 ]; then N=1; fi
+          echo "VER=3.3.$((N - 1))" >> "$GITHUB_ENV"
+          echo "BUILD_DATE=$(TZ=UTC-8 date +%Y-%m-%d)" >> "$GITHUB_ENV"
+      - name: create-project
+        run: |
+          cat > main.js <<'END_OF_FILE'
+          const { app, BrowserWindow, ipcMain, clipboard, Menu, dialog, shell, session, nativeImage, ClipboardItem } = require('electron');
+          const fs = require('fs');
+          const path = require('path');
+          // User-Agent 不能含中文，否則下載伺服器會回 400 Bad Request
+          app.userAgentFallback = app.userAgentFallback.replace(/[^\x20-\x7e]+\/\S+ /g, '');
+          // 可攜式：登入資料放在 EXE 旁邊
+          const base = process.env.PORTABLE_EXECUTABLE_DIR;
+          function copyDir(from, to) {
+            fs.mkdirSync(to, { recursive: true });
+            for (const x of fs.readdirSync(from, { withFileTypes: true })) {
+              if (['Cache', 'Code Cache', 'GPUCache', 'lockfile'].includes(x.name)) continue;
+              const a = path.join(from, x.name), b = path.join(to, x.name);
+              if (x.isDirectory()) copyDir(a, b);
+              else if (x.isFile()) fs.copyFileSync(a, b);
+            }
+          }
+          if (base) {
+            try {
+              const data = path.join(base, '治喬資料');
+              const old = app.getPath('userData');
+              // 第一次執行：把原本這台電腦的登入資料搬過來
+              if (!fs.existsSync(data) && fs.existsSync(old)) {
+                fs.rmSync(data + '.tmp', { recursive: true, force: true });
+                copyDir(old, data + '.tmp');
+                fs.renameSync(data + '.tmp', data);
+              }
+              fs.mkdirSync(data, { recursive: true });
+              app.setPath('userData', data);
+            } catch (e) { console.error(e); }
+          }
 
+          if (!app.requestSingleInstanceLock()) app.quit();
+          let win;
+          // 登入權：unlocked = 主人模式；否則是訪客
+          let unlocked = false;
+          const searchWins = new Set();
+          const crypto = require('crypto');
+          const authFile = () => path.join(app.getPath('userData'), 'auth.json');
+          const hash = (pw, salt) => crypto.scryptSync(pw, salt, 32);
+
+          const textUrl = t => 'https://www.google.com/search?q=' + encodeURIComponent(t.trim().slice(0, 1000));
+          const imageUrl = u => 'https://lens.google.com/uploadbyurl?url=' + encodeURIComponent(u);
+
+          // 搜尋結果開在另一個視窗，不會蓋掉目前的對話
+          function search(kind, value) {
+            if (!value || !value.trim()) return;
+            if (kind === 'image' && !/^https?:\/\//i.test(value)) return;
+            const partition = unlocked ? 'persist:search' : 'guest-search';
+            const w = new BrowserWindow({ width: 1000, height: 750, webPreferences: { partition } });
+            searchWins.add(w);
+            w.on('closed', () => searchWins.delete(w));
+            w.loadURL(kind === 'image' ? imageUrl(value) : textUrl(value));
+          }
+
+          // ── 打包帶走：只帶登入資料、書籤、首頁，不帶快取和開過的頁面 ──
+          let secret = '';  // 本次登入的密碼，只放在記憶體
+          const seedFile = () => path.join(app.getPath('userData'), 'seed.bin');
+          const keyOf = (pw, salt) => crypto.scryptSync(pw, salt, 32);
+          function lockBox(obj, pw) {
+            const salt = crypto.randomBytes(16), iv = crypto.randomBytes(12);
+            const c = crypto.createCipheriv('aes-256-gcm', keyOf(pw, salt), iv);
+            const body = Buffer.concat([c.update(JSON.stringify(obj), 'utf8'), c.final()]);
+            return Buffer.concat([salt, iv, c.getAuthTag(), body]);
+          }
+          function openBox(buf, pw) {
+            const d = crypto.createDecipheriv('aes-256-gcm', keyOf(pw, buf.subarray(0, 16)), buf.subarray(16, 28));
+            d.setAuthTag(buf.subarray(28, 44));
+            return JSON.parse(Buffer.concat([d.update(buf.subarray(44)), d.final()]).toString('utf8'));
+          }
+          function copyLogin(from, to) {
+            if (!fs.existsSync(from)) return;
+            fs.mkdirSync(to, { recursive: true });
+            for (const x of fs.readdirSync(from, { withFileTypes: true })) {
+              if (x.name === 'LOCK') continue;
+              const a = path.join(from, x.name), b = path.join(to, x.name);
+              if (x.isDirectory()) copyLogin(a, b);
+              else if (x.isFile()) fs.copyFileSync(a, b);
+            }
+          }
+          // 程式執行中，暫存檔可能被換掉（ENOENT）或占用中（EBUSY、EPERM）：整個資料夾重新複製，最多 20 次
+          async function copyLive(from, to) {
+            for (let n = 1; ; n++) {
+              try { fs.rmSync(to, { recursive: true, force: true }); copyLogin(from, to); return; }
+              catch (err) {
+                if (!['ENOENT', 'EBUSY', 'EPERM'].includes(err.code) || n >= 20) throw err;
+                await new Promise(r => setTimeout(r, 500));
+              }
+            }
+          }
+          async function packTo(parent, lists) {
+            const stamp = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+            const out = path.join(parent, '治喬攜帶版-' + stamp);
+            const data = path.join(out, '治喬資料'), src = app.getPath('userData');
+            fs.mkdirSync(data, { recursive: true });
+            const cookies = {};
+            for (let i = 0; i < 25; i++) {
+              const dir = path.join('Partitions', 'account-' + i);
+              if (!fs.existsSync(path.join(src, dir))) continue;
+              const ses = session.fromPartition('persist:account-' + i);
+              ses.flushStorageData();
+              cookies[i] = await ses.cookies.get({});
+              for (const name of ['Local Storage', 'IndexedDB']) await copyLive(path.join(src, dir, name), path.join(data, dir, name));
+            }
+            fs.copyFileSync(authFile(), path.join(data, 'auth.json'));
+            fs.writeFileSync(path.join(data, 'seed.bin'), lockBox({ cookies, lists }, secret));
+            const exe = process.env.PORTABLE_EXECUTABLE_FILE;
+            if (exe) fs.copyFileSync(exe, path.join(out, path.basename(exe)));
+            return out;
+          }
+          // 新電腦第一次登入：把帳號的 Cookie 放回去
+          // 匯入用的資料檔：還沒登入過是 seed.bin，登入過是備份 seed.bin.bak
+          const seedIn = dir => ['seed.bin', 'seed.bin.bak'].map(n => path.join(dir, n)).find(f => fs.existsSync(f));
+          async function restoreSeed(pw) {
+            if (!fs.existsSync(seedFile())) return;
+            const buf = fs.readFileSync(seedFile());
+            const seed = openBox(buf, pw);
+            for (const [i, list] of Object.entries(seed.cookies)) {
+              const ses = session.fromPartition('persist:account-' + Number(i));
+              for (const c of list) {
+                const d = { url: (c.secure ? 'https://' : 'http://') + c.domain.replace(/^\./, '') + c.path,
+                  name: c.name, value: c.value, path: c.path, secure: c.secure, httpOnly: c.httpOnly, sameSite: c.sameSite };
+                if (!c.hostOnly) d.domain = c.domain;
+                if (!c.session) d.expirationDate = c.expirationDate;
+                try { await ses.cookies.set(d); } catch (err) { console.error(err.message); }
+              }
+              await ses.cookies.flushStore();
+            }
+            pendingLists = seed.lists;
+            fs.renameSync(seedFile(), seedFile() + '.bak');  // 保留備份，之後還能匯入
+          }
+          let pendingLists = null;
+          app.whenReady().then(() => {
+            Menu.setApplicationMenu(null);
+            ipcMain.handle('hasPassword', () => fs.existsSync(authFile()));
+            const readAuth = () => JSON.parse(fs.readFileSync(authFile(), 'utf8'));
+            const seal = pw => { const salt = crypto.randomBytes(16).toString('hex'); return { salt, hash: hash(pw, salt).toString('hex') }; };
+            const match = (pw, a) => !!a && crypto.timingSafeEqual(hash(pw, a.salt), Buffer.from(a.hash, 'hex'));
+            const writeAuth = a => { fs.writeFileSync(authFile() + '.tmp', JSON.stringify(a)); fs.renameSync(authFile() + '.tmp', authFile()); };
+            // 回傳 true / false
+            ipcMain.handle('hint', () => { try { return readAuth().hint || ''; } catch (err) { return ''; } });
+            // 提示不能包含密碼本身
+            const safeHint = (h, pw) => { const t = String(h || '').trim().slice(0, 100); return t.toLowerCase().includes(pw.toLowerCase()) ? '' : t; };
+            ipcMain.handle('unlock', async (e, pw, hint) => {
+              if (typeof pw !== 'string') return false;
+              try {
+                if (fs.existsSync(authFile())) {
+                  if (!match(pw, readAuth())) return false;
+                } else {
+                  if (pw.length < 6) return false;
+                  writeAuth({ ...seal(pw), hint: safeHint(hint, pw) });
+                }
+                await restoreSeed(pw);
+                secret = pw;
+                unlocked = true;
+                return true;
+              } catch (err) { return false; }
+            });
+            ipcMain.handle('takeLists', () => { const l = unlocked ? pendingLists : null; if (l) pendingLists = null; return l; });
+            ipcMain.handle('pack', async (e, lists) => {
+              if (!unlocked) return;
+              const r = await dialog.showOpenDialog(win, { title: '選擇打包檔要放在哪裡（例如隨身碟）', properties: ['openDirectory', 'createDirectory'] });
+              if (r.canceled) return;
+              try {
+                const out = await packTo(r.filePaths[0], lists);
+                await dialog.showMessageBox(win, { type: 'info', title: '打包完成', message: '打包完成', buttons: ['確定'],
+                  detail: out + '\n\n整個資料夾複製到別台電腦，執行裡面的 EXE，' + '輸入同一組密碼即可。' + '\n這個資料夾等同帳號鑰匙，請勿交給別人。' });
+              } catch (err) {
+                dialog.showErrorBox('打包失敗', err.message);
+              }
+            });
+            // ── 匯入：把之前「打包帶走」出來的資料夾，匯入回目前這台電腦 ──
+            ipcMain.handle('pickImportFolder', async () => {
+              if (!unlocked) return null;
+              const r = await dialog.showOpenDialog(win, { title: '選擇要匯入的打包資料夾（治喬資料，或其外層資料夾）', properties: ['openDirectory'] });
+              if (r.canceled) return null;
+              let dir = r.filePaths[0];
+              if (!seedIn(dir) && seedIn(path.join(dir, '治喬資料'))) dir = path.join(dir, '治喬資料');
+              if (!seedIn(dir)) return { error: '這個資料夾不是打包出來的治喬資料（缺少 seed.bin）' };
+              return { dir };
+            });
+            ipcMain.handle('importPack', async (e, dir, pw) => {
+              if (!unlocked) return { error: '請先登入' };
+              const dst = app.getPath('userData');
+              try {
+                const seed = openBox(fs.readFileSync(seedIn(dir)), pw);
+                for (let i = 0; i < 25; i++) {
+                  const from = path.join(dir, 'Partitions', 'account-' + i);
+                  if (!fs.existsSync(from)) continue;
+                  for (const name of ['Local Storage', 'IndexedDB']) copyLogin(path.join(from, name), path.join(dst, 'Partitions', 'account-' + i, name));
+                  const ses = session.fromPartition('persist:account-' + i);
+                  for (const c of seed.cookies[i] || []) {
+                    const d = { url: (c.secure ? 'https://' : 'http://') + c.domain.replace(/^\./, '') + c.path,
+                      name: c.name, value: c.value, path: c.path, secure: c.secure, httpOnly: c.httpOnly, sameSite: c.sameSite };
+                    if (!c.hostOnly) d.domain = c.domain;
+                    if (!c.session) d.expirationDate = c.expirationDate;
+                    try { await ses.cookies.set(d); } catch (err) { console.error(err.message); }
+                  }
+                  await ses.cookies.flushStore();
+                }
+                return { ok: true, lists: seed.lists };
+              } catch (err) {
+                return { error: '匯入失敗，密碼可能不對，或檔案已毀損' };
+              }
+            });
+            // 匯入帳號資料後，重新啟動讓資料生效（分頁可能已經在用，直接複製檔案不安全）
+            ipcMain.handle('relaunch', () => { if (!unlocked) return;
+            // 攜帶版要重開原本的 EXE，不是解壓出來的暫存檔
+            const exe = process.env.PORTABLE_EXECUTABLE_FILE;
+            app.relaunch(exe ? { execPath: exe } : {});
+            app.exit();
+          });
+            // 鎖定：關掉搜尋視窗、清掉訪客資料、回到密碼畫面
+            ipcMain.handle('lock', async () => {
+              unlocked = false;
+              secret = '';
+              for (const w of searchWins) w.destroy();
+              const names = ['guest-search', ...Array.from({ length: 25 }, (x, i) => 'guest-account-' + i)];
+              await Promise.all(names.map(n => session.fromPartition(n).clearStorageData()));
+              win.reload();
+            });
+            // 截圖：先抓整個視窗畫面，框選後複製到剪貼簿並存成 PNG
+            ipcMain.handle('capture', async () => unlocked ? (await win.webContents.capturePage()).toDataURL() : '');
+            // 把鍵盤焦點拿回工具列（網頁或對話框有時會卡住焦點，造成打不進字）
+            ipcMain.handle('refocus', (e, hard) => { if (hard) win.blur(); win.focus(); win.webContents.focus(); });
+            // 開啟 Windows 內建的剪取工具
+            ipcMain.on('snip', () => shell.openExternal('ms-screenclip:'));
+            ipcMain.handle('saveShot', async (e, data) => {
+              if (!unlocked) return '';
+              const img = nativeImage.createFromDataURL(data);
+              await clipboard.write([new ClipboardItem({ 'image/png': new Blob([img.toPNG()], { type: 'image/png' }) })]);
+              const stamp = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+              const file = path.join(app.getPath('pictures'), '截圖-' + stamp + '.png');
+              try { fs.writeFileSync(file, img.toPNG()); return file; } catch (err) { return ''; }
+            });
+            // 關於：開發者、版本、日期
+            // 關於：用小視窗顯示，右上角 X 就能關，不另外放「確定」按鈕
+            ipcMain.handle('about', (e, ver, date) => {
+              const iconData = 'data:image/png;base64,' + fs.readFileSync(path.join(__dirname, 'icon.png')).toString('base64');
+              const html = '<!DOCTYPE html><meta charset="utf-8"><body style="font-family:\'Microsoft JhengHei\',sans-serif;text-align:center;padding:10px;margin:0;background:#F3F3F3">'
+                + '<h2 style="margin:0 0 6px;font-size:15px"><img src="' + iconData + '" width="28" height="28" style="vertical-align:middle;margin-right:6px">'
+                + '治喬視窗</h2>'
+                + '<p style="margin:1px 0;font-size:12px;color:#333">版本：V' + ver + '</p>'
+                + '<p style="margin:1px 0;font-size:12px;color:#333">日期：' + date + '</p>'
+                + '<p style="margin:1px 0;font-size:12px;color:#333">開發者：治喬</p>'
+                + '<button style="margin-top:8px;font-size:12px;padding:2px 18px" onclick="window.close()">確認</button>'
+                + '</body>';
+              const w = new BrowserWindow({
+                width: 220, height: 146, useContentSize: true, resizable: false, minimizable: false, maximizable: false,
+                parent: win, modal: true, title: '關於 治喬視窗', icon: path.join(__dirname, 'icon.png')
+              });
+            w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+            });
+            ipcMain.handle('clip', () => clipboard.readText());
+            ipcMain.on('search', (e, kind, value) => search(kind, value));
+            ipcMain.handle('listDir', async (e, dir) => {
+              if (!unlocked) throw new Error('locked');
+              const full = path.resolve(dir);
+              const items = (await fs.promises.readdir(full, { withFileTypes: true }))
+                .filter(x => !x.name.startsWith('.'))
+                .map(x => ({ name: x.name, path: path.join(full, x.name), dir: x.isDirectory() }))
+                .sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name, 'zh-Hant', { numeric: true }));
+              const parent = path.dirname(full);
+              return { path: full, name: path.basename(full) || full, parent: parent === full ? null : parent, items };
+            });
+            // 開啟電腦上安裝的 Office 程式（只允許這三個）
+            const office = { word: 'winword', excel: 'excel', ppt: 'powerpnt' };
+            ipcMain.handle('office', (e, name) => new Promise(done => {
+              if (!Object.hasOwn(office, name)) return done(false);
+              require('child_process').execFile('cmd', ['/c', 'start', '', office[name]], err => done(!err));
+            }));
+            ipcMain.handle('openOffice', async () => {
+              if (!unlocked) return '';
+              const r = await dialog.showOpenDialog(win, { title: '開啟 Office 檔案', properties: ['openFile'],
+                filters: [{ name: 'Office 檔案', extensions: ['doc', 'docx', 'xls', 'xlsx', 'csv', 'ppt', 'pptx'] }] });
+              return r.canceled ? '' : shell.openPath(r.filePaths[0]);
+            });
+            // 檔案縮圖；做不出縮圖時改用該檔案的程式圖示
+            ipcMain.handle('thumb', async (e, file) => {
+              if (!unlocked) return '';
+              try { return (await nativeImage.createThumbnailFromPath(file, { width: 96, height: 96 })).toDataURL(); } catch (err) {}
+              try { return (await app.getFileIcon(file, { size: 'large' })).toDataURL(); } catch (err) { return ''; }
+            });
+            ipcMain.handle('openFile', (e, file) => unlocked ? shell.openPath(file) : '');
+            win = new BrowserWindow({
+              width: 1200, height: 850, backgroundColor: '#ffffff',
+              title: '治喬視窗', icon: path.join(__dirname, 'icon.png'),
+                  // 灰色條當標題列（高度要放得下右上角按鈕），右邊保留縮小、放大、關閉按鈕
+                  titleBarStyle: 'hidden', titleBarOverlay: { color: '#F3F3F3', symbolColor: '#000000', height: 32 },
+              webPreferences: { preload: path.join(__dirname, 'preload.js'), webviewTag: true }
+            });
+            win.webContents.on('will-attach-webview', (e, prefs, params) => {
+              // 沒輸入密碼時，不准掛上存有帳號的分頁
+              if (!unlocked && !String(params.partition).startsWith('guest-')) return e.preventDefault();
+              prefs.preload = path.join(__dirname, 'guest.js');
+            });
+            // 網址列、搜尋框、密碼欄的右鍵選單
+            win.webContents.on('context-menu', (ev, p) => {
+              if (p.isEditable) Menu.buildFromTemplate([{ label: '剪下', role: 'cut' }, { label: '複製', role: 'copy' }, { label: '貼上', role: 'paste' }, { label: '全選', role: 'selectAll' }]).popup({ window: win });
+            });
+            // 滑鼠側鍵：上一頁、下一頁
+            win.on('app-command', (e, cmd) => {
+              const id = cmd === 'browser-backward' ? 'back' : cmd === 'browser-forward' ? 'forward' : '';
+              if (id) win.webContents.executeJavaScript(`document.getElementById('${id}').click()`);
+            });
+            win.loadFile('index.html');
+            app.on('second-instance', () => { win.restore(); win.focus(); });
+          });
+
+          app.on('web-contents-created', (e, wc) => {
+            if (wc.getType() !== 'webview') return;
+            // 網頁要開新視窗時，改在目前帳號內開啟
+            wc.setWindowOpenHandler(({ url }) => {
+              if (url.startsWith('https://')) wc.loadURL(url);
+              return { action: 'deny' };
+            });
+            // 右鍵選單
+            wc.on('context-menu', (ev, p) => {
+              const items = [];
+              const text = p.selectionText.trim();
+              if (text) items.push({ label: '搜尋「' + text.slice(0, 20) + '」', click: () => search('text', text) });
+              if (p.mediaType === 'image') items.push({ label: '以圖搜尋', click: () => search('image', p.srcURL) });
+              const url = p.linkURL || wc.getURL();
+              items.push({ label: p.linkURL ? '把連結加入書籤' : '把本頁加入書籤',
+                click: () => win.webContents.send('bookmark', { url, name: p.linkText || (p.linkURL ? url : wc.getTitle()) }) });
+              if (p.linkURL) items.push({ label: '複製連結', click: () => clipboard.writeText(p.linkURL) });
+              items.push({ label: '複製本頁網址', click: () => clipboard.writeText(wc.getURL()) });
+              items.push({ type: 'separator' }, { label: '上一頁', enabled: wc.canGoBack(), click: () => wc.goBack() }, { label: '下一頁', enabled: wc.canGoForward(), click: () => wc.goForward() }, { label: '重新整理', click: () => wc.reload() });
+              items.push({ type: 'separator' }, { label: '剪下', role: 'cut' }, { label: '複製', role: 'copy' }, { label: '貼上', role: 'paste' }, { label: '全選', click: () => wc.selectAll() });
+              Menu.buildFromTemplate(items).popup({ window: win });
+            });
+          });
+
+          // 下載：每次都詢問存檔位置，並顯示進度
+          app.on('session-created', ses => ses.on('will-download', (e, item) => {
+            const tell = text => { if (win && !win.isDestroyed()) win.webContents.send('download', text); };
+            const bar = v => { if (win && !win.isDestroyed()) win.setProgressBar(v); };
+            // 詢問視窗預設開在「下載」資料夾
+            const dir = app.getPath('downloads');
+            item.setSaveDialogOptions({ title: '另存新檔', defaultPath: path.join(dir, item.getFilename()) });
+            const mb = b => (b / 1048576).toFixed(1) + ' MB';
+            item.on('updated', (ev, state) => {
+              if (!item.getSavePath()) return;  // 還在選存檔位置
+              if (state === 'interrupted') return tell('下載中斷：' + item.getFilename());
+              const got = item.getReceivedBytes(), total = item.getTotalBytes();
+              const percent = total > 0 ? Math.floor(got / total * 100) + '%（' + mb(got) + ' / ' + mb(total) + '）' : '已下載 ' + mb(got);
+              bar(total > 0 ? got / total : 2);
+              tell('下載中：' + item.getFilename() + '　' + percent);
+            });
+            item.once('done', (ev, state) => {
+              bar(-1);
+              tell(state === 'completed' ? '下載完成：' + item.getSavePath() : (state === 'cancelled' ? '已取消下載：' : '下載失敗：') + item.getFilename());
+            });
+          }));
+
+          app.on('window-all-closed', () => app.quit());
+          END_OF_FILE
+          cat > preload.js <<'END_OF_FILE'
+          const { contextBridge, ipcRenderer } = require('electron');
+          contextBridge.exposeInMainWorld('app', {
+            hasPassword: () => ipcRenderer.invoke('hasPassword'),
+            hint: () => ipcRenderer.invoke('hint'),
+            unlock: (pw, hint) => ipcRenderer.invoke('unlock', pw, hint),
+            lock: () => ipcRenderer.invoke('lock'),
+            refocus: hard => ipcRenderer.invoke('refocus', hard),
+            snip: () => ipcRenderer.send('snip'),
+            capture: () => ipcRenderer.invoke('capture'),
+            saveShot: data => ipcRenderer.invoke('saveShot', data),
+            readClip: () => ipcRenderer.invoke('clip'),
+            listDir: dir => ipcRenderer.invoke('listDir', dir),
+            thumb: file => ipcRenderer.invoke('thumb', file),
+            openFile: file => ipcRenderer.invoke('openFile', file),
+            office: name => ipcRenderer.invoke('office', name),
+            openOffice: () => ipcRenderer.invoke('openOffice'),
+            pack: lists => ipcRenderer.invoke('pack', lists),
+            pickImportFolder: () => ipcRenderer.invoke('pickImportFolder'),
+            importPack: (dir, pw) => ipcRenderer.invoke('importPack', dir, pw),
+            relaunch: () => ipcRenderer.invoke('relaunch'),
+            takeLists: () => ipcRenderer.invoke('takeLists'),
+            about: (ver, date) => ipcRenderer.invoke('about', ver, date),
+            search: (kind, value) => ipcRenderer.send('search', kind, value),
+            onDownload: fn => ipcRenderer.on('download', (e, text) => fn(text)),
+            onBookmark: fn => ipcRenderer.on('bookmark', (e, b) => fn(b))
+          });
+          END_OF_FILE
+          cat > guest.js <<'END_OF_FILE'
+          // 在網頁內把選取的文字或圖片拖一段距離後放開，就會搜尋
+          const { ipcRenderer } = require('electron');
+          let drag = null;
+          const editable = el => el && el.closest && el.closest('input, textarea, [contenteditable]:not([contenteditable="false"])');
+          const far = e => drag && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 60;
+
+          window.addEventListener('dragstart', e => {
+            const t = e.target;
+            const text = String(window.getSelection()).trim();
+            if (t && t.tagName === 'IMG') drag = { kind: 'image', value: t.currentSrc || t.src };
+            else if (text && !editable(t.nodeType === 1 ? t : t.parentElement)) drag = { kind: 'text', value: text };
+            else drag = null;
+            if (drag) Object.assign(drag, { x: e.clientX, y: e.clientY });
+          }, true);
+          window.addEventListener('dragover', e => {
+            if (far(e) && !e.defaultPrevented && !editable(e.target)) e.preventDefault();
+          });
+          window.addEventListener('drop', e => {
+            if (far(e) && !editable(e.target)) {
+              // 網頁自己沒有處理這次拖曳時才搜尋
+              const own = e.defaultPrevented;
+              e.preventDefault();
+              if (!own) ipcRenderer.sendToHost('search', drag.kind, drag.value);
+            }
+            drag = null;
+          });
+          window.addEventListener('dragend', () => { drag = null; });
+          END_OF_FILE
+          cat > index.html <<'END_OF_FILE'
+          <!DOCTYPE html>
+          <html lang="zh-Hant">
+          <head>
+          <meta charset="utf-8">
+          <title>治喬視窗</title>
+          <style>
+            body { margin:0; height:100vh; display:flex; flex-direction:column; background:#fff; font-family:"Microsoft JhengHei",sans-serif; }
+            #title { padding:2px; text-align:center; color:#5C4310; font-size:13px; background:#C9A24B; }
+            #tabs { display:flex; gap:2px; padding:5px 8px 0; background:#FBF1D3; }
+            #tabs button { flex:1; border:1px solid #B8933F; border-bottom:0; border-radius:10px 14px 0 0; background:#DDBB66; color:#5C4310; padding:4px; cursor:pointer; }
+            #tabs button.on { background:#F6DC8C; font-weight:bold; padding-top:7px; margin-top:-3px; }
+            .bar { display:flex; gap:4px; padding:5px 8px; background:#F6DC8C; border-bottom:2px solid #C9A24B; }
+            button { padding:5px 10px; border:1px solid #B8933F; border-radius:4px; background:#FFF4CF; color:#4A360C; cursor:pointer; }
+            input { padding:5px; border:1px solid #B8933F; border-radius:4px; }
+            #url { flex:1; }
+            #query { width:220px; background:#FFFBEA; }
+            #query.over { outline:3px solid #D98E04; }
+            #box { flex:1; position:relative; }
+            webview { position:absolute; inset:0; visibility:hidden; }
+            webview.on { visibility:visible; }
+            #panel { position:absolute; inset:0; z-index:10; overflow:auto; background:#FBF1D3; padding:16px 24px; display:none; }
+            #panel.on { display:block; }
+            #marksbar { display:flex; gap:4px; padding:3px 8px; background:#FBF1D3; border-bottom:1px solid #C9A24B; }
+            #chips { flex:1; display:flex; gap:4px; overflow:hidden; white-space:nowrap; }
+            #marksbar button { padding:2px 8px; font-size:13px; white-space:nowrap; }
+            #chips button { border-color:transparent; background:transparent; max-width:180px; overflow:hidden; text-overflow:ellipsis; flex:none; }
+            #chips button:hover { background:#F6DC8C; }
+            #chips em { font-size:13px; color:#8A7440; }
+            #menu { position:fixed; z-index:20; display:none; min-width:0; max-width:420px; max-height:70vh; overflow:auto; background:#FFF8E0; border:1px solid #B8933F; box-shadow:0 4px 12px rgba(0,0,0,.25); padding:0; }
+            #menu div { padding:6px 14px; font-size:14px; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+            #menu div:hover { background:#F6DC8C; }
+            #tabs button { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; min-width:0; }
+            #files { position:absolute; inset:0; overflow:auto; background:#FFFBEA; padding:12px 16px; display:none; }
+            #files.on { display:block; }
+            #grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:8px; margin-top:10px; }
+            .file { padding:10px 6px; text-align:center; border-radius:6px; cursor:pointer; word-break:break-all; font-size:13px; user-select:none; }
+            .file:hover { background:#F6DC8C; }
+            .file b { display:block; font-size:34px; font-weight:normal; }
+            h3 { margin:14px 0 8px; color:#5C4310; }
+            .item { display:flex; gap:8px; align-items:center; margin:4px 0; padding:6px 10px; background:#F6DC8C; border-radius:2px 14px 4px 4px; }
+            .item span { flex:1; cursor:pointer; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+            .add { display:flex; gap:6px; margin-top:8px; }
+            .add input.u { flex:1; }
+            /* XP 配色 */
+            body { font-family:Tahoma,"Microsoft JhengHei",sans-serif; }
+            #title { color:#fff; font-weight:bold; text-shadow:1px 1px 1px #0A246A; background:linear-gradient(#3C8CF3,#0855DD 20%,#0A5BE8 80%,#0540B3); }
+            #tabs { background:#ECE9D8; border-bottom:1px solid #919B9C; }
+            #tabs button { border:1px solid #919B9C; border-bottom:0; border-radius:4px 4px 0 0; color:#000; background:linear-gradient(#FFFFFF,#E3E0CF); }
+            #tabs button.on { background:#FCFCFE; border-top:3px solid #FFB62C; padding-top:5px; margin-top:-3px; }
+            .bar { background:#ECE9D8; border-bottom:1px solid #ACA899; }
+            button, .bar button, #marksbar button { color:#000; border:1px solid #003C74; border-radius:3px; background:linear-gradient(#FFFFFF,#ECEBE5 80%,#D6D0C5); }
+            button:hover { box-shadow:inset 0 0 0 2px #F8B636; }
+            input { border-color:#7F9DB9; border-radius:0; }
+            #query { background:#fff; }
+            #query.over { outline:3px solid #316AC5; }
+            #marksbar { background:#ECE9D8; border-bottom:1px solid #ACA899; }
+            #marksbar #chips button { border:1px solid transparent; background:transparent; }
+            #marksbar #chips button:hover { background:#fff; border-color:#316AC5; }
+            #chips em { color:#6D6B5E; }
+            #menu { background:#fff; border-color:#ACA899; }
+            #menu div:hover, .file:hover { background:#316AC5; color:#fff; }
+            #panel, #files { background:#fff; }
+            h3 { color:#003399; border-bottom:2px solid #6375D6; padding-bottom:3px; }
+            .item { background:#D6DFF7; border-radius:3px; }
+            body { user-select:none; }
+            input { user-select:text; }
+            #tabs { flex-wrap:nowrap; }
+            #tabs button { flex:1 1 0; padding-left:2px; padding-right:2px; font-size:12px; }
+            #lock { position:fixed; inset:0; z-index:30; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:#ECE9D8; }
+            #lock input { width:260px; }
+            #lock { top:32px; }
+            #showhint, #guest, #hint, #login, #paste { display:none; }
+            #cut { position:fixed; inset:0; z-index:40; display:none; cursor:crosshair; -webkit-app-region:no-drag; overflow:hidden; }
+            #cutimg { width:100%; height:100%; display:block; }
+            #sel { position:absolute; border:2px solid #316AC5; box-shadow:0 0 0 9999px rgba(0,0,0,.35); width:0; height:0; }
+            #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); z-index:41; display:none; background:#333; color:#fff; padding:8px 16px; border-radius:6px; font-size:13px; }
+            #caps { color:#B35C00; }
+            #lockmsg { color:#B00020; min-height:1.4em; }
+            .file b { height:96px; line-height:96px; }
+            .file img { max-width:96px; max-height:96px; vertical-align:middle; }
+            /* 標題列 */
+            #title { padding:0; font-size:12px; line-height:15px; color:#fff; font-weight:normal; text-shadow:none; background:linear-gradient(90deg,#4ADE80,#16A34A); }
+            #title { -webkit-app-region:drag; text-align:left; padding-left:28px; height:32px; flex:none; line-height:32px; color:#333; background:url(icon.png) 8px center/14px no-repeat, #F3F3F3; }
+            /* 按鍵高度貼近文字 */
+            button, .bar button, #marksbar button, #marksbar #chips button { height:20px; padding:0 8px; line-height:18px; font-size:12px; }
+            #tabs { padding-top:3px; }
+            #tabs button { height:20px; padding:0 2px; }
+            #tabs button.on { height:22px; padding-top:0; margin-top:-2px; }
+            .bar input { height:20px; box-sizing:border-box; padding:0 5px; font-size:12px; }
+            .bar, #marksbar { padding:1px 2px; gap:2px; }
+            .bar button, #allmarks { padding:0 4px; }
+            #tabs { padding-left:2px; padding-right:2px; }
+            /* 編輯頁和下拉選單：字體、高度比照工具列 */
+            #panel { padding:4px 8px; font-size:12px; }
+            #panel h3 { font-size:12px; margin:6px 0 4px; padding-bottom:2px; }
+            #panel .item { height:20px; margin:2px 0; padding:0 8px; }
+            #panel .add { margin-top:4px; gap:4px; }
+            #panel input { height:20px; box-sizing:border-box; padding:0 5px; font-size:12px; }
+            #menu div { padding:1px 6px; font-size:12px; line-height:18px; }
+          </style>
+          </head>
+          <body>
+          <div id="lock">
+            <h3 id="locktitle">請輸入密碼</h3>
+            <input id="pw" type="password" placeholder="密碼（輸入後按 Enter）">
+            <input id="pw2" type="password" placeholder="再輸入一次" hidden>
+            <input id="hint" maxlength="100" placeholder="密碼提示（可不填，訪客也看得到）" hidden>
+            <button id="eye" type="button">👁 顯示密碼</button>
+            <div id="caps"></div>
+            <div id="lockmsg"></div>
+            <button id="showhint">密碼提示</button>
+            <button id="enter">登入</button>
+            <button id="guest">不輸入密碼，訪客使用</button>
+          </div>
+          <div id="title"></div>
+          <div id="tabs"></div>
+          <div class="bar">
+            <button id="allmarks">📁 書籤 ▾</button>
+            <button id="back">◀ 上一頁</button>
+            <button id="forward">下一頁 ▶</button>
+            <button id="reload">↻ 重整</button>
+            <button id="home">🏠 首頁</button>
+            <button id="homemenu" title="選擇首頁">▾</button>
+            <input id="url">
+            <button id="star" title="加入書籤（也可把連結拖到這裡）">⭐ 最愛</button>
+            <button id="office">Office ▾</button>
+            <input id="query" placeholder="搜尋：可拖文字或圖片到這">
+            <button id="login">登入頁</button>
+            <button id="paste">貼上登入連結</button>
+            <button id="free" title="關閉其他分頁的網頁，節省記憶體"><svg width="16" height="11" viewBox="0 0 16 11" style="vertical-align:-1px"><rect x="0" y="0" width="16" height="8" rx="1" fill="#2E842E"/><path fill="#222" d="M2 2h3v4H2zM6.500 2h3v4h-3zM11 2h3v4h-3z"/><path stroke="#C99700" stroke-width="3" stroke-dasharray="1.500 1" d="M1 9.500h14"/></svg> 釋放</button>
+            <button id="shot">✂ 截圖</button>
+            <button id="lockbtn">🔒 登出</button>
+            <button id="aboutbtn">ℹ️ 關於</button>
+          </div>
+          <div id="marksbar">
+            <div id="chips"></div>
+            <button id="more">» ▾</button>
+          </div>
+          <div id="cut"><img id="cutimg" draggable="false"><div id="sel"></div></div>
+          <div id="toast"></div>
+          <dialog id="ask">
+            <form method="dialog">
+              <p>請輸入這份打包資料原本設定的密碼：</p>
+              <input id="askpw" type="password">
+              <button value="ok">確定</button>
+              <button type="button" id="askno">取消</button>
+            </form>
+          </dialog>
+          <div id="menu"></div>
+          <div id="box">
+            <div id="files">
+              <button id="toweb">回網頁</button> <strong id="dirname"></strong>
+              <div id="grid"></div>
+            </div>
+            <div id="panel">
+              <h3>📁 書籤</h3>
+              <div id="bookmarks"></div>
+              <div class="add"><input id="bn" placeholder="名稱"><input id="bu" class="u" placeholder="網址"><button id="badd">新增書籤</button></div>
+              <h3>🏠 首頁（第一個是預設）</h3>
+              <div id="homes"></div>
+              <div class="add"><input id="hn" placeholder="名稱"><input id="hu" class="u" placeholder="網址"><button id="hadd">新增首頁</button></div>
+            </div>
+          </div>
+          <script src="ver.js"></script>
+          <script>
+          const views = [], tabs = [], urls = [];
+          let current = 0;
+          const LAST = 24, FIXED = 'https://github.com/login';  // 最後一個分頁固定開這個網站
+          let guest = true;
+          // 訪客的紀錄只放在記憶體，看不到也改不到主人的書籤和分頁
+          const memory = new Map();
+          const store = {
+            getItem: k => guest ? (memory.has(k) ? memory.get(k) : null) : localStorage.getItem(k),
+            setItem: (k, v) => guest ? memory.set(k, String(v)) : localStorage.setItem(k, v),
+            removeItem: k => guest ? memory.delete(k) : localStorage.removeItem(k)
+          };
+          const $ = id => document.getElementById(id);
+          document.title = '治喬視窗';
+          $('title').textContent = '治喬視窗';
+
+          const load = (key, fallback) => { try { return JSON.parse(store.getItem(key)) || fallback; } catch (e) { return fallback; } };
+          const lists = {};
+          const loadLists = () => {
+            lists.bookmarks = load('bookmarks', []);
+            lists.homes = load('homes', [{ name: 'Claude', url: 'https://claude.ai' }]);
+          };
+          const save = () => { for (const k in lists) store.setItem(k, JSON.stringify(lists[k])); };
+          const fix = s => /^https?:\/\//i.test(s) ? s : 'https://' + s;
+          const homeUrl = () => lists.homes.length ? lists.homes[0].url : 'https://claude.ai';
+
+          function add(key, name, url) {
+            url = url.trim();
+            if (!url) return;
+            url = fix(url);
+            if (lists[key].some(x => x.url === url)) return toast('這個網址已經在清單裡');
+            lists[key].push({ name: name.trim() || url, url });
+            save(); draw();
+          }
+
+          function button(text, fn) {
+            const b = document.createElement('button');
+            b.textContent = text;
+            b.onclick = fn;
+            return b;
+          }
+
+          const closeMenu = () => { $('menu').style.display = 'none'; };
+          function openMenu(anchor, items) {
+            const m = $('menu');
+            if (m.style.display === 'block' && m.dataset.owner === anchor.id) return closeMenu();
+            m.dataset.owner = anchor.id;
+            m.textContent = '';
+            (items.length ? items : [{ name: '（還沒有項目）' }]).forEach(x => {
+              const d = document.createElement('div');
+              d.textContent = x.name;
+              d.title = x.url || '';
+              d.onclick = () => { closeMenu(); if (x.run) return x.run(); if (x.url) { closePanel(); go(x.url); } };
+              m.appendChild(d);
+            });
+            m.style.display = 'block';
+            const r = anchor.getBoundingClientRect();
+            m.style.top = r.bottom + 2 + 'px';
+            m.style.left = Math.max(4, Math.min(r.left, innerWidth - m.offsetWidth - 4)) + 'px';
+          }
+
+          // 橫式書籤列；放不下的收到 » 下拉選單
+          let hidden = [];
+          function drawBar() {
+            $('marksbar').style.display = lists.bookmarks.length ? '' : 'none';  // 沒有書籤就收起這一排
+            const box = $('chips');
+            box.textContent = '';
+            closeMenu();
+            lists.bookmarks.forEach((x, n) => {
+              const b = button(x.name, () => { closePanel(); go(x.url); });
+              b.title = x.url;
+              b.draggable = true;
+              b.ondragstart = e => e.dataTransfer.setData('text/x-row', 'bookmarks:' + n);
+              b.ondragover = e => e.preventDefault();
+              b.ondrop = e => {
+                const [k, from] = e.dataTransfer.getData('text/x-row').split(':');
+                if (k !== 'bookmarks') return;
+                e.preventDefault(); e.stopPropagation();
+                move(k, Number(from), n);
+              };
+              box.appendChild(b);
+            });
+            const right = box.getBoundingClientRect().right;
+            hidden = [];
+            [...box.children].forEach((b, n) => {
+              if (b.getBoundingClientRect().right > right + 1) { b.style.visibility = 'hidden'; hidden.push(lists.bookmarks[n]); }
+            });
+            $('more').style.display = hidden.length ? '' : 'none';
+            if (!lists.bookmarks.length) box.innerHTML = '<em>按 ⭐ 最愛 或把連結拖到這裡加入書籤</em>';
+          }
+
+          function draw() {
+            drawBar();
+            for (const key in lists) {
+              const box = $(key);
+              box.textContent = '';
+              lists[key].forEach((x, n) => {
+                const row = document.createElement('div');
+                row.className = 'item';
+                row.draggable = true;
+                const label = document.createElement('span');
+                label.textContent = x.name + '　' + x.url;
+                label.onclick = () => { closePanel(); go(x.url); };
+                row.appendChild(label);
+                if (key === 'homes' && n > 0) row.appendChild(button('設為預設', () => move(key, n, 0)));
+                row.appendChild(button('刪除', () => { lists[key].splice(n, 1); save(); draw(); }));
+                // 用滑鼠拖曳調整順序
+                row.ondragstart = e => e.dataTransfer.setData('text/x-row', key + ':' + n);
+                row.ondragover = e => e.preventDefault();
+                row.ondrop = e => {
+                  e.preventDefault();
+                  const [k, from] = e.dataTransfer.getData('text/x-row').split(':');
+                  if (k === key) move(key, Number(from), n);
+                };
+                box.appendChild(row);
+              });
+              if (!lists[key].length) box.textContent = '（還沒有項目）';
+            }
+          }
+          function move(key, from, to) { lists[key].splice(to, 0, lists[key].splice(from, 1)[0]); save(); draw(); }
+          const closePanel = () => $('panel').classList.remove('on');
+
+          const folders = [], parents = [];
+          const baseName = p => p.split(/[\\/]/).filter(Boolean).pop() || p;
+          function label(i) {
+            // 網頁分頁顯示「號碼 網站名」，避免同一網站的多個帳號分不出來
+            const site = store.getItem('title' + i);
+            tabs[i].textContent = folders[i] ? baseName(folders[i]) : site ? (i + 1) + ' ' + site : '分頁' + (i + 1);
+            tabs[i].title = folders[i] || site || '';
+          }
+
+          // 捲到看得見時才產生縮圖，大資料夾才不會卡
+          const thumbs = new IntersectionObserver(entries => entries.forEach(async en => {
+            if (!en.isIntersecting) return;
+            thumbs.unobserve(en.target);
+            const url = await app.thumb(en.target.dataset.path);
+            if (!url) return;
+            const img = new Image();
+            img.src = url;
+            img.draggable = false;
+            en.target.firstChild.replaceChildren(img);
+          }));
+          // 在目前分頁顯示電腦資料夾
+          async function openFolder(dir) {
+            const i = current;
+            let info;
+            try { info = await app.listDir(dir); }
+            catch (e) {
+              alert(guest ? '請先輸入密碼才能開啟資料夾' : '無法開啟資料夾：' + dir);
+              if (folders[i] === dir) {
+                folders[i] = null;
+                store.removeItem('folder' + i);
+                label(i);
+                if (i === current) show(i);
+              }
+              return;
+            }
+            folders[i] = info.path;
+            parents[i] = info.parent;
+            store.setItem('folder' + i, info.path);
+            label(i);
+            if (i !== current) return;
+            closePanel();
+            $('files').classList.add('on');
+            views.forEach(v => v && v.classList.remove('on'));
+            $('url').value = info.path;
+            $('dirname').textContent = info.name;
+            const grid = $('grid');
+            grid.textContent = info.items.length ? '' : '（空資料夾）';
+            info.items.forEach(x => {
+              const d = document.createElement('div');
+              d.className = 'file';
+              d.title = x.name + '（點兩下開啟）';
+              const icon = document.createElement('b');
+              icon.textContent = x.dir ? '📁' : /\.docx?$/i.test(x.name) ? '📘' : /\.(xlsx?|csv)$/i.test(x.name) ? '📗' : /\.pptx?$/i.test(x.name) ? '📙' : '📄';
+              d.append(icon, x.name);
+              d.ondblclick = () => x.dir ? openFolder(x.path) : app.openFile(x.path);
+              if (!x.dir) { d.dataset.path = x.path; thumbs.observe(d); }
+              grid.appendChild(d);
+            });
+          }
+
+          function leaveFolder() {
+            folders[current] = null;
+            store.removeItem('folder' + current);
+            label(current);
+            show(current);
+          }
+
+          function show(i) {
+            current = i;
+            // 先放掉舊分頁的輸入焦點，中文輸入法才不會卡在英文
+            views.forEach(v => v && v.blur());
+            if (document.activeElement) document.activeElement.blur();
+            closePanel();
+            tabs.forEach((t, k) => t.classList.toggle('on', k === i));
+            if (folders[i]) return openFolder(folders[i]);
+            $('files').classList.remove('on');
+            if (!views[i]) {
+              const w = document.createElement('webview');
+              w.setAttribute('partition', (guest ? 'guest-account-' : 'persist:account-') + i);  // 每個帳號獨立儲存
+              w.setAttribute('allowpopups', '');
+              urls[i] = i === LAST ? FIXED : store.getItem('page' + i) || homeUrl();
+              w.src = urls[i];
+              const remember = e => {
+                if (e.isMainFrame === false) return;
+                urls[i] = e.url;
+                store.setItem('page' + i, e.url);
+                // 正在網址列打字時，網頁換網址不能蓋掉輸入中的內容
+                if (i === current && !folders[i] && document.activeElement !== $('url')) $('url').value = e.url;
+              };
+              w.addEventListener('did-navigate', remember);
+              w.addEventListener('did-navigate-in-page', remember);
+              w.addEventListener('ipc-message', e => { if (e.channel === 'search') app.search(...e.args); });
+              w.addEventListener('focus', closeMenu);
+              $('box').appendChild(w);
+              views[i] = w;
+            }
+            views.forEach((v, k) => v && v.classList.toggle('on', k === i));
+            // 畫面顯示後，把焦點交給目前分頁
+            setTimeout(() => { if (current === i && !folders[i]) views[i].focus(); }, 50);
+            $('url').value = urls[i];
+          }
+
+          for (let i = 0; i < 25; i++) {
+            const b = button('分頁' + (i + 1), () => {
+              if (i === LAST && current === i && views[i] && !folders[i]) views[i].loadURL(FIXED);  // 再按一次回到固定網站
+              show(i);
+            });
+            $('tabs').appendChild(b);
+            tabs.push(b);
+          }
+
+          const go = u => {
+            if (folders[current]) {
+              store.setItem('page' + current, u);
+              if (views[current]) views[current].src = u;
+              urls[current] = u;
+              return leaveFolder();
+            }
+            views[current].src = u;
+          };
+          // 點輸入框時把焦點從網頁拿回來；對話框關掉後也重新取得焦點
+          document.addEventListener('mousedown', async e => {
+            const input = e.target;
+            if (!input.matches('input')) return;
+            // 焦點原本在網頁裡時，要讓視窗重新取得焦點，鍵盤才打得進去
+            const fromPage = !!document.activeElement && document.activeElement.tagName === 'WEBVIEW';
+            views.forEach(v => v && v.blur());
+            await app.refocus(fromPage);
+            input.focus();
+          }, true);
+          const rawAlert = window.alert.bind(window), rawConfirm = window.confirm.bind(window);
+          window.alert = m => { rawAlert(m); app.refocus(true); };
+          window.confirm = m => { const ok = rawConfirm(m); app.refocus(true); return ok; };
+          $('url').onfocus = () => $('url').select();
+          $('url').onkeydown = e => {
+            const s = $('url').value.trim();
+            if (e.key === 'Escape') { $('url').value = folders[current] || urls[current]; return $('url').select(); }
+            if (e.key !== 'Enter' || e.isComposing || !s) return;
+            $('url').blur();  // 送出後放開焦點，網址列才會跟著網頁更新
+            closePanel();
+            // 輸入像 C:\ 開頭的路徑就開資料夾
+            if (/^([a-z]:[\\/]|\\\\|\/)/i.test(s)) openFolder(s);
+            else go(fix(s));
+          };
+          $('back').onclick = () => {
+            if (folders[current]) { if (parents[current]) openFolder(parents[current]); }
+            else if (views[current].canGoBack()) views[current].goBack();
+          };
+          $('forward').onclick = () => { if (!folders[current] && views[current].canGoForward()) views[current].goForward(); };
+          $('reload').onclick = () => folders[current] ? openFolder(folders[current]) : views[current].reload();
+          // 首頁按鈕：按一下回首頁；長按把目前網頁設為首頁
+          let pressTimer, longPressed = false;
+          function askSetHome() {
+            longPressed = true;
+            if (folders[current]) return toast('資料夾不能設為首頁');
+            const url = urls[current];
+            if (!/^https?:\/\//i.test(url)) return;
+            if (!confirm('是否設為首頁？\n' + url)) return;
+            const n = lists.homes.findIndex(x => x.url === url);
+            if (n >= 0) move('homes', n, 0);
+            else {
+              let name = '';
+              try { name = views[current].getTitle(); } catch (e) {}
+              lists.homes.unshift({ name: name || url, url });
+              save(); draw();
+            }
+            toast('已設為首頁');
+          }
+          $('home').onmousedown = e => {
+            longPressed = false;
+            if (e.button === 0) pressTimer = setTimeout(askSetHome, 3000);
+          };
+          $('home').onmouseup = $('home').onmouseleave = () => clearTimeout(pressTimer);
+          $('home').onclick = () => {
+            if (longPressed) { longPressed = false; return; }
+            closePanel(); go(current === LAST ? FIXED : homeUrl());
+          };
+          $('login').onclick = () => { closePanel(); go('https://claude.ai/login'); };
+          $('paste').onclick = async () => {
+            const m = (await app.readClip()).match(/https:\/\/[^\s<>]+/);
+            if (m) go(m[0]);
+            else alert('請先到信箱對登入按鈕按右鍵，選「複製連結」');
+          };
+          // 框選截圖：拖曳選範圍，放開就完成；Esc 或按右鍵取消
+          let from = null, toastTimer;
+          const endCut = () => { from = null; $('cut').style.display = 'none'; };
+          const toast = text => { $('toast').textContent = text; $('toast').style.display = 'block'; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').style.display = 'none', 4000); };
+          const rect = e => ({ x: Math.min(from.x, e.clientX), y: Math.min(from.y, e.clientY), w: Math.abs(e.clientX - from.x), h: Math.abs(e.clientY - from.y) });
+          const mark = r => Object.assign($('sel').style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
+          // 釋放記憶體：只保留目前分頁，其他分頁下次點到時重新載入（登入和網址不會掉）
+          $('free').onclick = () => {
+            if (!confirm('要關閉其他分頁的網頁嗎？\n還沒送出的文字、上傳或下載中的工作可能會中斷。')) return;
+            let n = 0;
+            views.forEach((v, k) => { if (v && k !== current) { v.remove(); views[k] = null; n++; } });
+            toast('已釋放 ' + n + ' 個分頁');
+          };
+          $('shot').onclick = () => { closeMenu(); app.snip(); };
+          $('cut').onmousedown = e => { e.preventDefault(); if (e.button === 0) from = { x: e.clientX, y: e.clientY }; };
+          $('cut').onmousemove = e => { if (from) mark(rect(e)); };
+          $('cut').onmouseup = async e => {
+            if (!from) return;
+            const r = rect(e);
+            from = null;
+            if (r.w < 5 || r.h < 5) return;
+            const img = $('cutimg'), k = img.naturalWidth / img.clientWidth;
+            const c = document.createElement('canvas');
+            c.width = Math.round(r.w * k); c.height = Math.round(r.h * k);
+            c.getContext('2d').drawImage(img, r.x * k, r.y * k, r.w * k, r.h * k, 0, 0, c.width, c.height);
+            endCut();
+            const file = await app.saveShot(c.toDataURL('image/png'));
+            toast(file ? '已複製，並存到 ' + file : '已複製到剪貼簿（存檔失敗）');
+          };
+          $('cut').oncontextmenu = e => { e.preventDefault(); endCut(); };
+          document.addEventListener('keydown', e => { if (e.key === 'Escape') endCut(); });
+          $('toweb').onclick = leaveFolder;
+          const startOffice = async name => {
+            if (!await app.office(name)) alert('打不開，請確認這台電腦有安裝 Microsoft Office');
+          };
+          $('office').onclick = () => openMenu($('office'), [
+            { name: '📘 Word', run: () => startOffice('word') },
+            { name: '📗 Excel', run: () => startOffice('excel') },
+            { name: '📙 PowerPoint', run: () => startOffice('ppt') },
+            { name: '📂 開啟 Office 檔案…', run: () => app.openOffice() },
+            { name: '🌐 網頁版 Office（在目前分頁）', url: 'https://www.office.com' }
+          ]);
+          $('star').onclick = () => { if (folders[current]) return; add('bookmarks', views[current].getTitle(), urls[current]); $('star').textContent = '✅ 最愛'; setTimeout(() => $('star').textContent = '❤️ 最愛', 1000); };
+          $('badd').onclick = () => { add('bookmarks', $('bn').value, $('bu').value); $('bn').value = $('bu').value = ''; };
+          $('hadd').onclick = () => { add('homes', $('hn').value, $('hu').value); $('hn').value = $('hu').value = ''; };
+          app.onBookmark(b => add('bookmarks', b.name, b.url));
+          app.onDownload(toast);
+
+          // 把連結拖到 ☆ 或書籤列加入書籤
+          const dropLink = e => {
+            e.preventDefault();
+            const u = e.dataTransfer.getData('text/uri-list').split('\n')[0].trim();
+            if (/^https?:\/\//i.test(u)) add('bookmarks', '', u);
+          };
+          for (const el of [$('star'), $('marksbar')]) { el.ondragover = e => e.preventDefault(); el.ondrop = dropLink; }
+          // 匯入之前打包出來的帳號資料（「打包帶走」）
+          const askPw = () => new Promise(done => {
+            const d = $('ask');
+            $('askpw').value = '';
+            d.returnValue = '';
+            d.onclose = () => done(d.returnValue === 'ok' ? $('askpw').value : null);
+            d.showModal();
+          });
+          $('askno').onclick = () => $('ask').close();
+          async function importPack() {
+            const picked = await app.pickImportFolder();
+            if (!picked) return;
+            if (picked.error) return alert(picked.error);
+            const pw = await askPw();
+            if (pw === null) return;
+            const res = await app.importPack(picked.dir, pw);
+            if (res.error) return alert(res.error);
+            if (res.lists) { for (const k in res.lists) store.setItem(k, JSON.stringify(res.lists[k])); loadLists(); draw(); }
+            alert('匯入完成，程式將重新啟動讓帳號資料生效。');
+            app.relaunch();
+          }
+          $('allmarks').onclick = () => openMenu($('allmarks'), [...lists.bookmarks, { name: '✏️ 編輯', run: () => $('panel').classList.toggle('on') }]);
+          $('aboutbtn').onclick = () => openMenu($('aboutbtn'), [...(guest ? [] : [{ name: '📦 打包', run: () => app.pack(lists) }, { name: '📥 匯入帳號', run: importPack }]), { name: 'ℹ️ 版本資訊', run: () => app.about(VER, BUILD_DATE) }]);
+          $('more').onclick = () => openMenu($('more'), hidden);
+          $('homemenu').onclick = () => openMenu($('homemenu'), lists.homes);
+          window.addEventListener('resize', drawBar);
+          document.addEventListener('mousedown', e => { if (!e.target.closest('#menu, #aboutbtn, #allmarks, #more, #homemenu, #office')) closeMenu(); });
+          document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
+
+          // 搜尋框：打字按 Enter，或把文字、圖片拖進來
+          const q = $('query');
+          q.onkeydown = e => { if (e.key === 'Enter') app.search('text', q.value); };
+          q.ondragover = e => { e.preventDefault(); q.classList.add('over'); };
+          q.ondragleave = () => q.classList.remove('over');
+          q.ondrop = e => {
+            e.preventDefault();
+            q.classList.remove('over');
+            const d = e.dataTransfer;
+            const img = d.getData('text/html').match(/<img[^>]+src="([^"]+)"/i);
+            if (img) app.search('image', img[1].replace(/&amp;/g, '&'));
+            else app.search('text', d.getData('text/plain'));
+          };
+
+          // 密碼畫面通過後才建立分頁
+          async function start(asGuest) {
+            guest = asGuest;
+            $('lock').style.display = 'none';
+            $('lockbtn').textContent = guest ? '🔑 登入' : '🔒 登出';
+            // 剛搬到新電腦：放回書籤和首頁
+            const moved = guest ? null : await app.takeLists();
+            if (moved) for (const k in moved) store.setItem(k, JSON.stringify(moved[k]));
+            loadLists();
+            tabs.forEach((t, i) => { folders[i] = i === LAST ? null : store.getItem('folder' + i); label(i); });
+            draw();
+            show(0);
+          }
+          let first = false;
+          app.hasPassword().then(has => {
+            first = !has;
+            if (first) { $('locktitle').textContent = '第一次使用，請設定密碼（至少 6 個字）'; $('pw2').hidden = $('hint').hidden = false; $('showhint').hidden = true; $('enter').textContent = '設定並進入'; }
+            $('pw').focus();
+          });
+          async function enter() {
+            const pw = $('pw').value;
+            if (first && (pw.length < 6 || pw !== $('pw2').value)) return $('lockmsg').textContent = '密碼至少 6 個字，兩次要一樣';
+            const hint = $('hint').value.trim();
+            if (first && hint && hint.toLowerCase().includes(pw.toLowerCase())) return $('lockmsg').textContent = '提示不能包含密碼';
+            if (await app.unlock(pw, hint)) return start(false);
+            $('lockmsg').textContent = '密碼錯誤';
+          }
+          $('eye').onclick = () => {
+            const show = $('pw').type === 'password';
+            $('pw').type = $('pw2').type = show ? 'text' : 'password';
+            $('eye').textContent = show ? '🙈 隱藏密碼' : '👁 顯示密碼';
+            $('pw').focus();
+          };
+          for (const type of ['keydown', 'keyup', 'mousedown', 'mousemove']) $('lock').addEventListener(type, e => {
+            if (e.getModifierState) $('caps').textContent = e.getModifierState('CapsLock') ? '⚠ 目前是大寫（Caps Lock 開著）' : '目前是小寫';
+          });
+          // 顯示密碼時輸入法可能變回中文，提醒切換
+          $('lock').addEventListener('compositionstart', e => { if (e.target.id !== 'hint') $('lockmsg').textContent = '目前是中文輸入，請按 Shift 切換成英文'; });
+          $('showhint').onclick = async () => { $('lockmsg').textContent = '提示：' + (await app.hint() || '沒有設定'); };
+          $('enter').onclick = enter;
+          for (const id of ['pw', 'pw2', 'hint']) $(id).onkeydown = e => { if (e.key === 'Enter') enter(); };
+          // 第一次使用要先設定密碼，訪客也可以直接進入
+          $('guest').onclick = () => start(true);
+          $('lockbtn').onclick = () => app.lock();
+          </script>
+          </body>
+          </html>
+          END_OF_FILE
+          echo "const VER='$VER', BUILD_DATE='$BUILD_DATE';" > ver.js
+          base64 -d > icon.png <<'END_OF_FILE'
+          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
+          6T7U/H8daACZvIGsJwAAAABJRU5ErkJggg==
+          END_OF_FILE
+          cat > package.json <<END_OF_FILE
+          {
+            "name": "zhiqiao",
+            "productName": "治喬視窗",
+            "description": "治喬視窗",
+            "author": "治喬",
+            "version": "$VER",
+            "main": "main.js",
+            "build": {
+              "appId": "local.multi.pc",
+              "copyright": "Copyright © ${BUILD_DATE%%-*} 治喬",
+              "files": ["main.js", "preload.js", "guest.js", "index.html", "ver.js", "icon.png"],
+              "win": { "target": "portable", "icon": "icon.png" },
+              "portable": { "artifactName": "zhiqiao.exe" }
+            }
+          }
+          END_OF_FILE
+      - name: build-exe
+        run: |
+          npm install --save-dev --save-exact electron@45 electron-builder@26
+          npx electron-builder --win portable --publish never
+          cp dist/zhiqiao.exe "治喬視窗-V$VER.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 治喬視窗-PC-V${{ env.VER }}
+          path: 治喬視窗-V${{ env.VER }}.exe
