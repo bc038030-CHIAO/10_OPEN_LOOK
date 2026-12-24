@@ -119,7 +119,7 @@ jobs:
           }
           async function packTo(parent, lists) {
             const stamp = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
-            const out = path.join(parent, '📁治喬文件夾-' + stamp);
+            const out = path.join(parent, '治喬文件夾-' + stamp);
             const data = path.join(out, '治喬資料'), src = app.getPath('userData');
             fs.mkdirSync(data, { recursive: true });
             const cookies = {};
@@ -598,7 +598,7 @@ jobs:
             <button id="paste">貼上登入連結</button>
             <button id="free" title="關閉其他分頁的網頁，節省記憶體"><svg width="16" height="11" viewBox="0 0 16 11" style="vertical-align:-1px"><rect x="0" y="0" width="16" height="8" rx="1" fill="#2E842E"/><path fill="#222" d="M2 2h3v4H2zM6.500 2h3v4h-3zM11 2h3v4h-3z"/><path stroke="#C99700" stroke-width="3" stroke-dasharray="1.500 1" d="M1 9.500h14"/></svg> 釋放</button>
             <button id="print"><svg width="14" height="13" viewBox="0 0 16 15" style="vertical-align:-2px"><path fill="#fff" stroke="#333" d="M4.5 .5h7v5h-7z"/><rect x=".5" y="4.5" width="15" height="7" rx="1.5" fill="#3B7DD8" stroke="#1D4A8A"/><path fill="#fff" stroke="#333" d="M3.5 8.5h9v6h-9z"/><path stroke="#888" d="M5 10.5h6M5 12.5h6"/><circle cx="13" cy="6.5" r="1" fill="#7CF07C"/></svg> 列印 ▾</button>
-            <button id="shot">✂ 截圖</button>
+            <button id="shot"><svg width="15" height="12" viewBox="0 0 16 13" style="vertical-align:-2px"><path fill="#555" d="M5 0h6l1.5 3h-9z"/><rect x=".5" y="2.5" width="15" height="10" rx="1.5" fill="#F28C28" stroke="#9A4E00"/><circle cx="8" cy="7.5" r="3.3" fill="#fff" stroke="#333"/><circle cx="8" cy="7.5" r="1.7" fill="#3B7DD8"/><path fill="#fff" d="M12.5 4h2v1.5h-2z"/></svg> 截圖</button>
             <button id="lockbtn">🔒 登出</button>
             <button id="aboutbtn">ℹ️ 關於</button>
           </div>
