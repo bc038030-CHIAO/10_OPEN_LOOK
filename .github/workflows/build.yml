@@ -74,6 +74,7 @@ jobs:
           cat > app/src/main/AndroidManifest.xml <<'END_OF_FILE'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
             <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
             <application android:icon="@drawable/ic" android:label="治喬視窗" android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
               <activity android:name=".MainActivity" android:exported="true"
@@ -734,7 +735,34 @@ jobs:
                   });
               }
 
+              // 第一次先建立程式密碼，之後用指紋；指紋不能用時改輸入密碼
               void lockApp(View screen) {
+                  screen.setVisibility(View.INVISIBLE);
+                  if (prefs.getString("lock", null) == null || android.os.Build.VERSION.SDK_INT < 28) {
+                      passwordLock(screen);
+                  } else {
+                      screen.post(() -> fingerprintLock(screen));
+                  }
+              }
+
+              @android.annotation.TargetApi(28)
+              void fingerprintLock(View screen) {
+                  android.hardware.biometrics.BiometricPrompt prompt = new android.hardware.biometrics.BiometricPrompt.Builder(this)
+                          .setTitle("指紋解鎖")
+                          .setNegativeButton("用密碼", getMainExecutor(), (d, w) -> passwordLock(screen))
+                          .build();
+                  prompt.authenticate(new android.os.CancellationSignal(), getMainExecutor(),
+                          new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                              @Override public void onAuthenticationSucceeded(android.hardware.biometrics.BiometricPrompt.AuthenticationResult result) {
+                                  screen.setVisibility(View.VISIBLE);
+                              }
+                              @Override public void onAuthenticationError(int code, CharSequence message) {
+                                  passwordLock(screen); // 沒有登錄指紋、次數太多或按了返回
+                              }
+                          });
+              }
+
+              void passwordLock(View screen) {
                   screen.setVisibility(View.INVISIBLE);
                   String saved = prefs.getString("lock", null);
                   passwordDialog(saved == null ? "設定開啟密碼" : "輸入開啟密碼", saved == null, pw -> {
@@ -764,7 +792,22 @@ jobs:
                       exportAccounts(target, appPassword);
                       return;
                   }
-                  passwordDialog("輸入開啟密碼來加密備份", true, pw -> {
+                  // 用指紋開啟時沒有輸入過密碼，備份時輸入一次程式密碼
+                  passwordDialog("輸入程式密碼來加密備份", false, pw -> {
+                      try {
+                          String[] saved = prefs.getString("lock", "").split(":");
+                          byte[] salt = android.util.Base64.decode(saved[0], android.util.Base64.NO_WRAP);
+                          String hash = android.util.Base64.encodeToString(
+                                  PcSeed.scrypt(pw.getBytes("UTF-8"), salt, 16384, 8, 32), android.util.Base64.NO_WRAP);
+                          if (!hash.equals(saved[1])) {
+                              Toast.makeText(this, "密碼錯誤", Toast.LENGTH_SHORT).show();
+                              return false;
+                          }
+                      } catch (Exception e) {
+                          Toast.makeText(this, "無法驗證密碼：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                          return false;
+                      }
+                      appPassword = pw;
                       exportAccounts(target, pw);
                       return true;
                   }, () -> {
