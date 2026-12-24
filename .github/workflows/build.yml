@@ -394,7 +394,6 @@ jobs:
                       return true;
                   });
                   reload.setOnClickListener(v -> views.get(current).reload());
-                  setupFloatingTranslate();
                   tab[0].performClick();
               }
 
@@ -479,6 +478,34 @@ jobs:
                       Toast.makeText(this, "自動翻譯已開啟，網頁上的文字會傳給 Google 翻譯", Toast.LENGTH_LONG).show();
                   } else {
                       for (WebView w : views.values()) w.reload(); // 換回原文
+                  }
+              }
+
+              // 呼叫 Google 翻譯（免金鑰的非官方介面），一律翻成繁體中文；要在背景執行緒呼叫
+              String googleTranslate(String text) throws Exception {
+                  java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(
+                          "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-TW&dt=t").openConnection();
+                  try {
+                      c.setConnectTimeout(10000);
+                      c.setReadTimeout(15000);
+                      c.setRequestMethod("POST");
+                      c.setDoOutput(true);
+                      c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8");
+                      try (OutputStream out = c.getOutputStream()) {
+                          out.write(("q=" + java.net.URLEncoder.encode(text, "UTF-8")).getBytes("UTF-8"));
+                      }
+                      java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+                      try (InputStream in = c.getInputStream()) {
+                          byte[] buf = new byte[8192];
+                          int n;
+                          while ((n = in.read(buf)) > 0) bytes.write(buf, 0, n);
+                      }
+                      org.json.JSONArray parts = new org.json.JSONArray(bytes.toString("UTF-8")).getJSONArray(0);
+                      StringBuilder result = new StringBuilder();
+                      for (int i = 0; i < parts.length(); i++) result.append(parts.getJSONArray(i).optString(0));
+                      return result.toString();
+                  } finally {
+                      c.disconnect();
                   }
               }
 
