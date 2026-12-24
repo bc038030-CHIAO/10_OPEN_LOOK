@@ -304,21 +304,7 @@ jobs:
                   bar.addView(forward, new LinearLayout.LayoutParams(-2, rowH));
                   bar.addView(url, new LinearLayout.LayoutParams(0, rowH, 1));
                   bar.addView(reload, new LinearLayout.LayoutParams(-2, rowH));
-                  LinearLayout tools = new LinearLayout(this);
-                  Button home = new Button(this);
-                  home.setText("登入頁");
-                  home.setOnClickListener(v -> views.get(current).loadUrl("https://claude.ai/login"));
-                  Button paste = new Button(this);
-                  paste.setText("貼上登入連結");
-                  paste.setOnClickListener(v -> {
-                      android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                      android.content.ClipData clip = cm.getPrimaryClip();
-                      CharSequence text = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).coerceToText(this);
-                      java.util.regex.Matcher m = java.util.regex.Pattern.compile("https://[^ <>]+").matcher(text == null ? "" : text.toString().trim());
-                      if (m.find()) views.get(current).loadUrl(m.group().split("[\\r\\n]")[0]);
-                      else Toast.makeText(this, "請先到信箱長按登入按鈕，選「複製連結」", Toast.LENGTH_LONG).show();
-                  });
-                  for (Button b : new Button[]{back, forward, reload, home, paste}) {
+                  for (Button b : new Button[]{back, forward, reload}) {
                       b.setTextSize(12);
                       b.setMinHeight(0);
                       b.setMinimumHeight(0);
@@ -327,21 +313,26 @@ jobs:
                   reload.setMinWidth(0);
                   reload.setMinimumWidth(0);
                   for (Button b : new Button[]{back, forward}) { b.setMinWidth(0); b.setMinimumWidth(0); }
-                  tools.addView(home, new LinearLayout.LayoutParams(0, rowH, 1));
-                  tools.addView(paste, new LinearLayout.LayoutParams(0, rowH, 2));
                   box = new FrameLayout(this);
                   root.addView(title);
                   root.addView(tabs);
                   root.addView(bar);
-                  root.addView(tools);
                   root.addView(box, new LinearLayout.LayoutParams(-1, 0, 1));
                   setContentView(root);
 
                   url.setOnEditorActionListener((v, action, event) -> {
                       String s = url.getText().toString().trim();
                       if (s.isEmpty()) return true;
-                      if (!s.matches("(?i)^https?://.*")) s = "https://" + s;
+                      if (!s.matches("(?i)^https?://.*")) {
+                        // 有空格或沒有「.」就當成關鍵字，用 Google 搜尋
+                        if (s.contains(" ") || !s.contains(".")) s = "https://www.google.com/search?q=" + android.net.Uri.encode(s);
+                        else s = "https://" + s;
+                    }
                       views.get(current).loadUrl(s);
+                    // 收起鍵盤，讓網址列跟著網頁更新
+                    ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(v.getWindowToken(), 0);
+                    url.clearFocus();
+                    views.get(current).requestFocus();
                       return true;
                   });
                   reload.setOnClickListener(v -> views.get(current).reload());
@@ -367,9 +358,9 @@ jobs:
                       w.setWebViewClient(new WebViewClient() {
                           @Override public void doUpdateVisitedHistory(WebView v, String u, boolean reloaded) {
                               prefs.edit().putString("page" + i, u).apply();
-                              if (i == current) url.setText(u);
+                              if (i == current && !url.hasFocus()) url.setText(u); // 正在打字時不要蓋掉
                               if (u.startsWith("https://accounts.google.com"))
-                                  Toast.makeText(MainActivity.this, "這裡不支援 Google 登入，請按「登入頁」改用 Email", Toast.LENGTH_LONG).show();
+                                  Toast.makeText(MainActivity.this, "這裡不支援 Google 登入，請改用 Email 登入", Toast.LENGTH_LONG).show();
                           }
                       });
                       w.setWebChromeClient(new android.webkit.WebChromeClient() {
