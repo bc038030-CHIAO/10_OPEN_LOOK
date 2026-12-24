@@ -298,6 +298,13 @@ jobs:
               });
             w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
             });
+            ipcMain.handle('savePdf', async (e, data, name) => {
+              const safe = String(name || '網頁').replace(/[\\/:*?"<>|]/g, '_').slice(0, 80);
+              const r = await dialog.showSaveDialog(win, { title: '儲存 PDF', defaultPath: path.join(app.getPath('downloads'), safe + '.pdf'), filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+              if (r.canceled) return '';
+              fs.writeFileSync(r.filePath, Buffer.from(data));
+              return r.filePath;
+            });
             ipcMain.handle('clip', () => clipboard.readText());
             ipcMain.on('search', (e, kind, value) => search(kind, value));
             ipcMain.handle('listDir', async (e, dir) => {
@@ -424,6 +431,7 @@ jobs:
             importPack: (dir, pw) => ipcRenderer.invoke('importPack', dir, pw),
             relaunch: () => ipcRenderer.invoke('relaunch'),
             takeLists: () => ipcRenderer.invoke('takeLists'),
+            savePdf: (data, name) => ipcRenderer.invoke('savePdf', data, name),
             about: (ver, date) => ipcRenderer.invoke('about', ver, date),
             search: (kind, value) => ipcRenderer.send('search', kind, value),
             onDownload: fn => ipcRenderer.on('download', (e, text) => fn(text)),
@@ -589,6 +597,7 @@ jobs:
             <button id="login">登入頁</button>
             <button id="paste">貼上登入連結</button>
             <button id="free" title="關閉其他分頁的網頁，節省記憶體"><svg width="16" height="11" viewBox="0 0 16 11" style="vertical-align:-1px"><rect x="0" y="0" width="16" height="8" rx="1" fill="#2E842E"/><path fill="#222" d="M2 2h3v4H2zM6.500 2h3v4h-3zM11 2h3v4h-3z"/><path stroke="#C99700" stroke-width="3" stroke-dasharray="1.500 1" d="M1 9.500h14"/></svg> 釋放</button>
+            <button id="print"><svg width="14" height="13" viewBox="0 0 16 15" style="vertical-align:-2px"><path fill="#fff" stroke="#333" d="M4.5 .5h7v5h-7z"/><rect x=".5" y="4.5" width="15" height="7" rx="1.5" fill="#3B7DD8" stroke="#1D4A8A"/><path fill="#fff" stroke="#333" d="M3.5 8.5h9v6h-9z"/><path stroke="#888" d="M5 10.5h6M5 12.5h6"/><circle cx="13" cy="6.5" r="1" fill="#7CF07C"/></svg> 列印 ▾</button>
             <button id="shot">✂ 截圖</button>
             <button id="lockbtn">🔒 登出</button>
             <button id="aboutbtn">ℹ️ 關於</button>
@@ -963,6 +972,21 @@ jobs:
           const startOffice = async name => {
             if (!await app.office(name)) alert('打不開，請確認這台電腦有安裝 Microsoft Office');
           };
+          // 列印目前分頁，或直接存成 PDF
+          const printPage = async () => {
+            try { await views[current].print(); } catch (err) { toast('已取消或無法列印'); }
+          };
+          const pdfPage = async () => {
+            try {
+              const data = await views[current].printToPDF({ printBackground: true, pageSize: 'A4' });
+              const file = await app.savePdf(data, views[current].getTitle());
+              if (file) toast('已存成 ' + file);
+            } catch (err) { toast('無法存成 PDF'); }
+          };
+          $('print').onclick = () => {
+            if (folders[current]) return toast('資料夾畫面不能列印，請先開啟檔案');
+            openMenu($('print'), [{ name: '🖨️ 列印', run: printPage }, { name: '📄 存檔', run: pdfPage }]);
+          };
           $('office').onclick = () => openMenu($('office'), [
             { name: '📘 Word', run: () => startOffice('word') },
             { name: '📗 Excel', run: () => startOffice('excel') },
@@ -1008,7 +1032,7 @@ jobs:
           $('aboutbtn').onclick = () => openMenu($('aboutbtn'), [...(guest ? [] : [{ name: '📦 打包', run: () => app.pack(lists) }, { name: '📥 匯入', run: importPack }]), { name: 'ℹ️ 版本', run: () => app.about(VER, BUILD_DATE) }]);
           $('more').onclick = () => openMenu($('more'), hidden);
           window.addEventListener('resize', drawBar);
-          document.addEventListener('mousedown', e => { if (!e.target.closest('#menu, #aboutbtn, #allmarks, #more, #office')) closeMenu(); });
+          document.addEventListener('mousedown', e => { if (!e.target.closest('#menu, #aboutbtn, #allmarks, #more, #office, #print')) closeMenu(); });
           document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
 
           // 搜尋框：打字按 Enter，或把文字、圖片拖進來
