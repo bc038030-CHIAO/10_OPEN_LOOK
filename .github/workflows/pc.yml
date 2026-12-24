@@ -115,6 +115,7 @@ jobs:
               win.reload();
             });
             ipcMain.handle('clip', () => clipboard.readText());
+            ipcMain.on('github', () => shell.openExternal('https://github.com/login'));
             ipcMain.on('search', (e, kind, value) => search(kind, value));
             ipcMain.handle('pickFolder', async () => {
               if (!unlocked) return null;
@@ -164,6 +165,11 @@ jobs:
             win.webContents.on('context-menu', (ev, p) => {
               if (p.isEditable) Menu.buildFromTemplate([{ label: '剪下', role: 'cut' }, { label: '複製', role: 'copy' }, { label: '貼上', role: 'paste' }, { label: '全選', role: 'selectAll' }]).popup({ window: win });
             });
+            // 滑鼠側鍵：上一頁、下一頁
+            win.on('app-command', (e, cmd) => {
+              const id = cmd === 'browser-backward' ? 'back' : cmd === 'browser-forward' ? 'forward' : '';
+              if (id) win.webContents.executeJavaScript(`document.getElementById('${id}').click()`);
+            });
             win.loadFile('index.html');
             app.on('second-instance', () => { win.restore(); win.focus(); });
           });
@@ -186,7 +192,7 @@ jobs:
                 click: () => win.webContents.send('bookmark', { url, name: p.linkText || (p.linkURL ? url : wc.getTitle()) }) });
               if (p.linkURL) items.push({ label: '複製連結', click: () => clipboard.writeText(p.linkURL) });
               items.push({ label: '複製本頁網址', click: () => clipboard.writeText(wc.getURL()) });
-              items.push({ type: 'separator' }, { label: '返回', enabled: wc.canGoBack(), click: () => wc.goBack() }, { label: '重新整理', click: () => wc.reload() });
+              items.push({ type: 'separator' }, { label: '上一頁', enabled: wc.canGoBack(), click: () => wc.goBack() }, { label: '下一頁', enabled: wc.canGoForward(), click: () => wc.goForward() }, { label: '重新整理', click: () => wc.reload() });
               items.push({ type: 'separator' }, { label: '剪下', role: 'cut' }, { label: '複製', role: 'copy' }, { label: '貼上', role: 'paste' });
               Menu.buildFromTemplate(items).popup({ window: win });
             });
@@ -202,6 +208,7 @@ jobs:
             unlock: (pw, hint) => ipcRenderer.invoke('unlock', pw, hint),
             lock: () => ipcRenderer.invoke('lock'),
             readClip: () => ipcRenderer.invoke('clip'),
+            openGithub: () => ipcRenderer.send('github'),
             pickFolder: () => ipcRenderer.invoke('pickFolder'),
             listDir: dir => ipcRenderer.invoke('listDir', dir),
             thumb: file => ipcRenderer.invoke('thumb', file),
@@ -337,7 +344,8 @@ jobs:
           <div id="title"></div>
           <div id="tabs"></div>
           <div class="bar">
-            <button id="back">返回</button>
+            <button id="back">◀ 上一頁</button>
+            <button id="forward">下一頁 ▶</button>
             <button id="reload">重整</button>
             <button id="home">首頁</button>
             <button id="homemenu" title="選擇首頁">▾</button>
@@ -349,6 +357,7 @@ jobs:
             <input id="query" placeholder="搜尋：可拖文字或圖片到這">
             <button id="login">登入頁</button>
             <button id="paste">貼上登入連結</button>
+            <button id="github">🌐 瀏覽器開 GitHub</button>
             <button id="lockbtn">🔒 鎖定</button>
           </div>
           <div id="marksbar">
@@ -620,6 +629,7 @@ jobs:
             if (folders[current]) { if (parents[current]) openFolder(parents[current]); }
             else if (views[current].canGoBack()) views[current].goBack();
           };
+          $('forward').onclick = () => { if (!folders[current] && views[current].canGoForward()) views[current].goForward(); };
           $('reload').onclick = () => folders[current] ? openFolder(folders[current]) : views[current].reload();
           $('home').onclick = () => { closePanel(); go(current === LAST ? FIXED : homeUrl()); };
           $('login').onclick = () => { closePanel(); go('https://claude.ai/login'); };
@@ -628,6 +638,7 @@ jobs:
             if (m) go(m[0]);
             else alert('請先到信箱對登入按鈕按右鍵，選「複製連結」');
           };
+          $('github').onclick = () => app.openGithub();
           $('folder').onclick = async () => { const dir = await app.pickFolder(); if (dir) openFolder(dir); };
           $('toweb').onclick = leaveFolder;
           const startOffice = async name => {
