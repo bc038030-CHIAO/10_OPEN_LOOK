@@ -616,6 +616,7 @@ jobs:
             <button id="star" title="加入書籤（也可把連結拖到這裡）">❤️ 最愛</button>
             <button id="office"><svg width="41" height="13" viewBox="0 0 41 13" style="vertical-align:-2px"><rect x="0" width="13" height="13" rx="2" fill="#2F6FD0"/><text x="6.5" y="10" text-anchor="middle" font-family="Arial" font-size="10" font-weight="bold" fill="#fff">W</text><rect x="14" width="13" height="13" rx="2" fill="#217A43"/><text x="20.5" y="10" text-anchor="middle" font-family="Arial" font-size="10" font-weight="bold" fill="#fff">E</text><rect x="28" width="13" height="13" rx="2" fill="#D35400"/><text x="34.5" y="10" text-anchor="middle" font-family="Arial" font-size="10" font-weight="bold" fill="#fff">P</text></svg> Office ▾</button>
             <button id="mail"><svg width="16" height="12" viewBox="0 0 16 12" style="vertical-align:-2px"><rect x=".5" y=".5" width="15" height="11" rx="1.5" fill="#FFC83D" stroke="#8A5A00"/><path fill="none" stroke="#8A5A00" d="M1 1.5l7 5.5 7-5.5M1 11l5-5M15 11l-5-5"/></svg> 郵件 ▾</button>
+            <button id="trans" title="把目前網頁翻成繁體中文；再按一次回原文">🌐 翻譯</button>
             <input id="query" placeholder="搜尋：可拖文字或圖片到這">
             <button id="login">登入頁</button>
             <button id="paste">貼上登入連結</button>
@@ -990,6 +991,15 @@ jobs:
             // 輸入像 C:\ 開頭的路徑就開資料夾
             if (/^([a-z]:[\\/]|\\\\|\/)/i.test(s)) openFolder(s);
             else go(toUrl(s));  // 網址就開網頁，其他文字用 Google 搜尋
+          };
+          // 網頁翻譯：用 Google 翻譯開目前網頁；在翻譯頁再按一次回原文
+          $('trans').onclick = () => {
+            closeMenu(); closePanel();
+            if (folders[current]) return toast('資料夾不能翻譯');
+            const u = urls[current];
+            if (/^https:\/\/([^\/]+\.translate\.goog|translate\.google\.com)\//.test(u)) return views[current].canGoBack() && views[current].goBack();
+            if (!/^https?:/i.test(u)) return;
+            go('https://translate.google.com/translate?sl=auto&tl=zh-TW&u=' + encodeURIComponent(u));
           };
           $('back').onclick = () => {
             if (folders[current]) { if (parents[current]) openFolder(parents[current]); }
