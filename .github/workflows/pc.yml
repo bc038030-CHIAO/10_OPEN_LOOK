@@ -561,6 +561,7 @@ jobs:
             <input id="query" placeholder="搜尋：可拖文字或圖片到這">
             <button id="login">登入頁</button>
             <button id="paste">貼上登入連結</button>
+            <button id="free" title="關閉其他分頁的網頁，節省記憶體"><svg width="16" height="11" viewBox="0 0 16 11" style="vertical-align:-1px"><rect x="0" y="0" width="16" height="8" rx="1" fill="#2E842E"/><path fill="#222" d="M2 2h3v4H2zM6.500 2h3v4h-3zM11 2h3v4h-3z"/><path stroke="#C99700" stroke-width="3" stroke-dasharray="1.500 1" d="M1 9.500h14"/></svg> 釋放</button>
             <button id="shot">✂ 截圖</button>
             <button id="lockbtn">🔒 登出</button>
             <button id="aboutbtn">ℹ️ 關於</button>
@@ -890,6 +891,13 @@ jobs:
           const toast = text => { $('toast').textContent = text; $('toast').style.display = 'block'; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').style.display = 'none', 4000); };
           const rect = e => ({ x: Math.min(from.x, e.clientX), y: Math.min(from.y, e.clientY), w: Math.abs(e.clientX - from.x), h: Math.abs(e.clientY - from.y) });
           const mark = r => Object.assign($('sel').style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
+          // 釋放記憶體：只保留目前分頁，其他分頁下次點到時重新載入（登入和網址不會掉）
+          $('free').onclick = () => {
+            if (!confirm('要關閉其他分頁的網頁嗎？\n還沒送出的文字、上傳或下載中的工作可能會中斷。')) return;
+            let n = 0;
+            views.forEach((v, k) => { if (v && k !== current) { v.remove(); views[k] = null; n++; } });
+            toast('已釋放 ' + n + ' 個分頁');
+          };
           $('shot').onclick = async () => {
             closeMenu();
             const data = await app.capture();
