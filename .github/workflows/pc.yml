@@ -495,7 +495,7 @@ jobs:
             #tabs button { flex:1 1 0; padding-left:2px; padding-right:2px; font-size:12px; }
             #lock { position:fixed; inset:0; z-index:30; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:#ECE9D8; }
             #lock input { width:260px; }
-            #lock { top:20px; }
+            #lock { top:32px; }
             #showhint, #guest, #hint, #login, #paste { display:none; }
             #cut { position:fixed; inset:0; z-index:40; display:none; cursor:crosshair; -webkit-app-region:no-drag; overflow:hidden; }
             #cutimg { width:100%; height:100%; display:block; }
