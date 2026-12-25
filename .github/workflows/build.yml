@@ -800,6 +800,47 @@ jobs:
                   });
               }
 
+              void changePassword() {
+                  final String saved = prefs.getString("lock", null);
+                  if (saved == null) return;
+                  LinearLayout fields = new LinearLayout(this);
+                  fields.setOrientation(LinearLayout.VERTICAL);
+                  EditText old = passwordField("舊密碼"), first = passwordField("新密碼（至少 6 個字）"), second = passwordField("再輸入一次新密碼");
+                  fields.addView(old);
+                  fields.addView(first);
+                  fields.addView(second);
+                  android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                          .setTitle("修改密碼")
+                          .setView(fields)
+                          .setPositiveButton("確定", null)
+                          .setNegativeButton("取消", null)
+                          .create();
+                  dialog.show();
+                  dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                      String pw = first.getText().toString();
+                      try {
+                          String[] part = saved.split(":");
+                          byte[] salt = android.util.Base64.decode(part[0], android.util.Base64.NO_WRAP);
+                          String hash = android.util.Base64.encodeToString(
+                                  PcSeed.scrypt(old.getText().toString().getBytes("UTF-8"), salt, 16384, 8, 32), android.util.Base64.NO_WRAP);
+                          if (!hash.equals(part[1])) {
+                              Toast.makeText(this, "舊密碼錯誤", Toast.LENGTH_SHORT).show();
+                          } else if (pw.length() < 6 || !pw.equals(second.getText().toString())) {
+                              Toast.makeText(this, "密碼至少 6 個字，兩次要一樣", Toast.LENGTH_SHORT).show();
+                          } else {
+                              byte[] fresh = randomBytes(16);
+                              String next = android.util.Base64.encodeToString(
+                                      PcSeed.scrypt(pw.getBytes("UTF-8"), fresh, 16384, 8, 32), android.util.Base64.NO_WRAP);
+                              prefs.edit().putString("lock", android.util.Base64.encodeToString(fresh, android.util.Base64.NO_WRAP) + ":" + next).apply();
+                              appPassword = pw;
+                              dialog.dismiss();
+                              Toast.makeText(this, "密碼已修改", Toast.LENGTH_LONG).show();
+                          }
+                      } catch (Exception e) {
+                          Toast.makeText(this, "無法修改密碼：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                      }
+                  });
+              }
               // 第一次先建立程式密碼，之後用指紋；指紋不能用時改輸入密碼
               void lockApp(View screen) {
                   screen.setVisibility(View.INVISIBLE);
@@ -943,7 +984,7 @@ jobs:
                   TextView info = new TextView(this);
                   info.setTextSize(16);
                   info.setLineSpacing(0, 1.5f);
-                  info.setTextIsSelectable(true); // 可以長按複製
+                  info.setTextIsSelectable(false);
                   info.setText("開發者資訊\n\n"
                           + "名稱：治喬視窗\n"
                           + "版本：V" + version + "\n"
@@ -954,6 +995,19 @@ jobs:
                   close.setOnClickListener(v -> dialog.dismiss());
                   page.addView(info, new LinearLayout.LayoutParams(-1, -2));
                   page.addView(close, new LinearLayout.LayoutParams(-1, -2));
+                  // 在開發者資訊上長按 30 秒，才出現「修改密碼」
+                  Button change = new Button(this);
+                  change.setText("修改密碼");
+                  change.setVisibility(View.GONE);
+                  change.setOnClickListener(v -> { dialog.dismiss(); changePassword(); });
+                  page.addView(change, 1, new LinearLayout.LayoutParams(-1, -2));
+                  final Runnable reveal = () -> change.setVisibility(View.VISIBLE);
+                  info.setOnTouchListener((v, event) -> {
+                      int action = event.getActionMasked();
+                      if (action == android.view.MotionEvent.ACTION_DOWN) v.postDelayed(reveal, 30000);
+                      else if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) v.removeCallbacks(reveal);
+                      return true;
+                  });
                   dialog.setContentView(page);
                   dialog.show();
               }
