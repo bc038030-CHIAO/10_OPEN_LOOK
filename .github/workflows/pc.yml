@@ -232,6 +232,14 @@ jobs:
             const seal = pw => { const salt = crypto.randomBytes(16).toString('hex'); return { salt, hash: hash(pw, salt).toString('hex') }; };
             const match = (pw, a) => !!a && crypto.timingSafeEqual(hash(pw, a.salt), Buffer.from(a.hash, 'hex'));
             const writeAuth = a => { fs.writeFileSync(authFile() + '.tmp', JSON.stringify(a)); fs.renameSync(authFile() + '.tmp', authFile()); };
+            ipcMain.handle('changePassword', (e, old, pw) => {
+              if (!unlocked || typeof old !== 'string' || typeof pw !== 'string') return '請先登入';
+              if (!match(old, readAuth())) return '舊密碼錯誤';
+              if (pw.length < 6) return '密碼至少 6 個字';
+              writeAuth(seal(pw));
+              secret = pw;
+              return '';
+            });
             // 回傳 true / false
             ipcMain.handle('unlock', async (e, pw) => {
               if (typeof pw !== 'string') return false;
@@ -337,13 +345,22 @@ jobs:
                 + '治喬視窗</h2>'
                 + '<p style="margin:1px 0;font-size:12px;color:#333">版本：V' + ver + '</p>'
                 + '<p style="margin:1px 0;font-size:12px;color:#333">日期：' + date + '</p>'
-                + '<p style="margin:1px 0;font-size:12px;color:#333">開發者：治喬</p>'
+                + '<p id="dev" style="margin:1px 0;font-size:12px;color:#333;user-select:none">開發者：治喬</p>'
                 + '<button style="margin-top:8px;font-size:12px;padding:2px 18px" onclick="window.close()">確認</button>'
+                + '<button id="chg" hidden style="margin:8px 0 0 6px;font-size:12px" onclick="location.href=\'https://changepw.invalid/\'">修改密碼</button>'
+                + '<script>let t;const d=document.getElementById("dev"),stop=()=>clearTimeout(t);'
+                + 'd.onmousedown=e=>{if(e.button===0)t=setTimeout(()=>{document.getElementById("chg").hidden=false},30000)};'
+                + 'd.onmouseup=d.onmouseleave=stop</script>'
                 + '</body>';
               const w = new BrowserWindow({
                 width: 220, height: 146, useContentSize: true, resizable: false, minimizable: false, maximizable: false,
                 parent: win, modal: true, title: '關於 治喬視窗', icon: path.join(__dirname, 'icon.png')
               });
+            // 按「修改密碼」：關掉關於視窗，回主畫面輸入
+            w.webContents.on('will-navigate', (ev, url) => {
+              ev.preventDefault();
+              if (url === 'https://changepw.invalid/') { w.close(); win.webContents.send('changepw'); }
+            });
             w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
             });
             ipcMain.handle('savePdf', async (e, data, name) => {
@@ -503,6 +520,8 @@ jobs:
             pickImportFolder: () => ipcRenderer.invoke('pickImportFolder'),
             importPack: (dir, pw) => ipcRenderer.invoke('importPack', dir, pw),
             relaunch: () => ipcRenderer.invoke('relaunch'),
+            changePassword: (old, pw) => ipcRenderer.invoke('changePassword', old, pw),
+            onChangePassword: fn => ipcRenderer.on('changepw', () => fn()),
             takeLists: () => ipcRenderer.invoke('takeLists'),
             savePdf: (data, name) => ipcRenderer.invoke('savePdf', data, name),
             about: (ver, date) => ipcRenderer.invoke('about', ver, date),
@@ -1291,6 +1310,28 @@ jobs:
             alert('還原完成，程式將重新啟動讓帳號資料生效。');
             app.relaunch();
           }
+          function changePasswordDialog() {
+            const d = document.createElement('dialog');
+            d.innerHTML = '<p>修改密碼</p>'
+              + ['舊密碼', '新密碼（至少 6 個字）', '再輸入一次新密碼'].map(t => '<p><input type="password" placeholder="' + t + '"></p>').join('')
+              + '<p class="msg" style="color:#B00020;min-height:1.4em"></p><button>確定</button> <button>取消</button>';
+            document.body.appendChild(d);
+            const [old, first, second] = d.querySelectorAll('input'), [ok, no] = d.querySelectorAll('button'), msg = d.querySelector('.msg');
+            d.onclose = () => d.remove();
+            no.onclick = () => d.close();
+            ok.onclick = async () => {
+              if (first.value.length < 6 || first.value !== second.value) return msg.textContent = '密碼至少 6 個字，兩次要一樣';
+              const error = await app.changePassword(old.value, first.value);
+              if (error) return msg.textContent = error;
+              d.close();
+              toast('密碼已修改');
+            };
+            d.onkeydown = e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') ok.click(); };
+            app.refocus(true);
+            d.showModal();
+            old.focus();
+          }
+          app.onChangePassword(changePasswordDialog);
           $('allmarks').onclick = () => openMenu($('allmarks'), [...lists.bookmarks, { name: '✏️ 編輯', run: () => $('panel').classList.toggle('on') }]);
           // 關於：按一下只有版本；在「版本」上長按 10 秒才出現備份、還原
           let aboutTimer;
