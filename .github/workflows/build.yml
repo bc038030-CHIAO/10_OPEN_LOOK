@@ -28,6 +28,14 @@
 #   26. 選取文字的選單改為小字、少白邊，項目一次全部顯示
 #   27. 下拉選單和選取選單的寬度貼著文字
 #   28. 對話框改為小字、少白邊
+#   29. 修正對話框上下文字和按鈕被切掉
+#   30. 搜尋畫面的手機狀態列改黑底，時間和電量看得清楚
+#   31. 按「開啟」時直接進「下載」資料夾
+#   32. 分頁標籤列高度縮為原來的三分之二
+#   33. 分頁之間加白色分隔線，選到的分頁框線變橘色
+#   34. 分頁框線改細
+#   35. 分頁改為微圓角
+#   36. 分頁標籤列再降低（約 16dp）
 # [V3.4.1｜2026-12-26]
 #   1. 長按 30 秒才出現「修改密碼」
 #   2. 開發者資訊的文字改為不能長按選取複製
@@ -368,6 +376,8 @@ jobs:
                       tab[i].setPadding(0, 0, 0, 0);
                       tab[i].setMinHeight(0);
                       tab[i].setMinimumHeight(0);
+                      // [V3.4.4｜2026-12-26 11:13:45] 分頁列再矮一點，數字不因字型邊距被切掉
+                      tab[i].setIncludeFontPadding(false);
                       tab[i].setTextSize(9);
                       tab[i].setSingleLine();
                       tab[i].setTextColor(0xFF000000);
@@ -394,7 +404,8 @@ jobs:
                           if (n == FIXED_TAB && n == current && views.get(n) != null) views.get(n).loadUrl(FIXED); // 再按一次回到固定網站
                           show(n);
                       });
-                      (i < ROW ? tabs : more).addView(tab[i], new LinearLayout.LayoutParams(0, rowH, 1));
+                      // [V3.4.4｜2026-12-26 11:13:45] 分頁列高度（約 16dp）
+                      (i < ROW ? tabs : more).addView(tab[i], new LinearLayout.LayoutParams(0, rowH * 8 / 15, 1));
                   }
                   url = new EditText(this);
                   url.setSingleLine();
@@ -531,7 +542,11 @@ jobs:
                   final int[] deep = {0xFFFFC9C9, 0xFFFFE29A, 0xFFC3EDB4, 0xFFBBDDFF, 0xFFE3CCFA};
                   android.graphics.drawable.GradientDrawable face = new android.graphics.drawable.GradientDrawable();
                   face.setColor((i < ROW ? light : deep)[i / 5 % 5]);
-                  if (on) face.setStroke((int) (2 * getResources().getDisplayMetrics().density), 0xFFF8B636);
+                  // [V3.4.4｜2026-12-26 11:13:45] 分頁用白線分開，選到的分頁框線變橘色
+                  // [V3.4.4｜2026-12-26 11:13:45] 框線改細（使用中 1.5dp、其他 0.5dp）
+                  // [V3.4.4｜2026-12-26 11:13:45] 分頁改微圓角
+                  face.setCornerRadius(2 * getResources().getDisplayMetrics().density);
+                  face.setStroke(Math.max(1, (int) ((on ? 1.5f : 0.5f) * getResources().getDisplayMetrics().density)), on ? 0xFFF8B636 : 0xFFFFFFFF);
                   b.setBackground(face);
               }
 
@@ -773,7 +788,8 @@ jobs:
 
                   @Override public android.app.AlertDialog create() {
                       android.app.AlertDialog dialog = super.create();
-                      dialog.setOnShowListener(d -> shrink(dialog.getWindow().getDecorView()));
+                      // [V3.4.4｜2026-12-26 11:13:45] 只縮小內容，保留外框邊距，避免上下被切掉
+                      dialog.setOnShowListener(d -> shrink(dialog.findViewById(android.R.id.content)));
                       return dialog;
                   }
               }
@@ -1015,6 +1031,9 @@ jobs:
                   layout.addView(close, new LinearLayout.LayoutParams(-1, -2));
                   layout.addView(result, new LinearLayout.LayoutParams(-1, 0, 1));
                   dialog.setContentView(layout);
+                  // [V3.4.4｜2026-12-26 11:13:45] 狀態列黑底白字（同主畫面）
+                  dialog.getWindow().setStatusBarColor(0xFF000000);
+                  dialog.getWindow().getDecorView().setSystemUiVisibility(0);
                   dialog.setOnKeyListener((d, key, event) -> {
                       if (key != android.view.KeyEvent.KEYCODE_BACK || !result.canGoBack()) return false;
                       if (event.getAction() == android.view.KeyEvent.ACTION_UP) result.goBack();
@@ -1598,6 +1617,9 @@ jobs:
                   android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
                   i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
                   i.setType("*/*");
+                  // [V3.4.4｜2026-12-26 11:13:45] 直接開在「下載」資料夾
+                  i.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                          android.net.Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload"));
                   try {
                       startActivityForResult(i, REQ_OPEN);
                   } catch (android.content.ActivityNotFoundException e) {
