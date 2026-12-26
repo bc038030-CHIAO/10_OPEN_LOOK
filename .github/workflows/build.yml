@@ -14,6 +14,17 @@
 #   12. 覆蓋舊檔改為授權一次「所有檔案存取權」，之後不再跳出選檔畫面（Android 11 以上）
 #   13. 密碼畫面加上「顯示密碼／隱藏密碼」按鈕（同電腦版）
 #   14. 顯示密碼改為簡潔眼睛圖示（閉眼＝隱藏，開眼＝顯示），放在密碼欄右側
+#   15. 分頁改為 50 個（兩列各 25 個），顏色分組和使用中橘框同電腦版
+#   16. 分頁長按 8 秒顯示／收起第二列
+#   17. 固定分頁由第 15 頁移到第 25 頁（原第 15、25 頁的登入和網址對調）
+#   18. 匯入電腦版改為同號分頁對應
+#   19. 第 25 頁固定網站改成和電腦版相同 https://github.com/login
+#   20. 第 25 頁固定網站改回 https://github.com/bc038030-CHIAO
+#   21. ★ 選單加入「電腦版網頁」，每個分頁各自開關
+#   22. ★ 選單和書籤／首頁清單的文字縮小
+#   23. ★ 下拉選單去掉多餘空白
+#   24. 開發者資訊和標題長按選單去掉多餘空白
+#   25. 網頁可以用兩指縮放
 # [V3.4.1｜2026-12-26]
 #   1. 長按 30 秒才出現「修改密碼」
 #   2. 開發者資訊的文字改為不能長按選取複製
@@ -223,8 +234,10 @@ jobs:
           import java.util.zip.ZipOutputStream;
 
           public class MainActivity extends Activity {
+              // [V3.4.4｜2026-12-26 10:25:50] 固定網站
               static final String FIXED = "https://github.com/bc038030-CHIAO"; // 最後一個分頁固定開這個網站
-              static final int COUNT = 30, ROW = 15, FIXED_TAB = 14, MAX_ALIVE = 8; // 同時保留在記憶體的分頁數
+              // [V3.4.4｜2026-12-26 10:18:53] 50 個分頁，固定分頁在第 25 頁
+              static final int COUNT = 50, ROW = 25, FIXED_TAB = 24, MAX_ALIVE = 8; // 同時保留在記憶體的分頁數
               static final int REQ_FILE = 1, REQ_EXPORT = 2, REQ_IMPORT = 3, REQ_PC = 4, REQ_OPEN = 5;
               // 匯出/匯入時跳過的資料夾：都是快取、不是登入資訊，跳過才能把檔案「瘦身」
               static final Set<String> SKIP_DIRS = new HashSet<>(Arrays.asList(
@@ -282,6 +295,7 @@ jobs:
                   prefs = getPreferences(MODE_PRIVATE);
                   blockAds = prefs.getBoolean("blockAds", true);
                   autoTranslate = prefs.getBoolean("autoTranslate", false);
+                  moveFixedTab(); // [V3.4.4｜2026-12-26 10:18:53]
 
                   LinearLayout root = new LinearLayout(this);
                   root.setOrientation(LinearLayout.VERTICAL);
@@ -302,14 +316,13 @@ jobs:
                   title.setIncludeFontPadding(false);
                   title.setGravity(android.view.Gravity.CENTER);
                   title.setOnLongClickListener(v -> {
-                      PopupMenu menu = new PopupMenu(this, title);
-                      menu.getMenu().add("打包");
-                      menu.getMenu().add("還原帳號登入");
-                      menu.getMenu().add("匯入電腦版");
-                      menu.getMenu().add("開發者資訊");
-                      menu.getMenu().add(blockAds ? "擋廣告：開（按一下關閉）" : "擋廣告：關（按一下開啟）");
-                      menu.setOnMenuItemClickListener(item -> {
-                          String t = item.getTitle().toString();
+                      // [V3.4.4｜2026-12-26 10:37:09] 緊密排列的下拉選單
+                      final LinearLayout rows = new LinearLayout(this);
+                      rows.setOrientation(LinearLayout.VERTICAL);
+                      final PopupWindow menu = new PopupWindow(rows, -2, -2, true);
+                      menu.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xFFFFFFFF));
+                      menu.setElevation(8 * getResources().getDisplayMetrics().density);
+                      final java.util.function.Consumer<String> pick = t -> {
                           if (t.startsWith("擋廣告")) {
                               blockAds = !blockAds;
                               prefs.edit().putBoolean("blockAds", blockAds).apply();
@@ -334,13 +347,14 @@ jobs:
                               i.setType("*/*");
                               startActivityForResult(i, REQ_IMPORT);
                           }
-                          return true;
-                      });
-                      menu.show();
+                      };
+                      for (String label : new String[]{"打包", "還原帳號登入", "匯入電腦版", "開發者資訊", blockAds ? "擋廣告：開（按一下關閉）" : "擋廣告：關（按一下開啟）"})
+                          menuRow(menu, rows, label, () -> pick.accept(label));
+                      menu.showAsDropDown(title);
                       return true;
                   });
                   LinearLayout tabs = new LinearLayout(this), more = new LinearLayout(this);
-                  more.setVisibility(View.GONE); // 第二排 16-30，長按任一分頁顯示或收起
+                  more.setVisibility(View.GONE); // 第二排 26-50，長按任一分頁 8 秒顯示或收起
                   Button[] tab = new Button[COUNT];
                   for (int i = 0; i < COUNT; i++) {
                       final int n = i;
@@ -351,18 +365,31 @@ jobs:
                       tab[i].setPadding(0, 0, 0, 0);
                       tab[i].setMinHeight(0);
                       tab[i].setMinimumHeight(0);
-                      tab[i].setTextSize(11);
+                      tab[i].setTextSize(9);
                       tab[i].setSingleLine();
-                      tab[i].setTextColor(0xFFFFFFFF);
-                      tab[i].setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF22C55E));
+                      tab[i].setTextColor(0xFF000000);
+                      // [V3.4.4｜2026-12-26 10:18:53] 分組底色；長按 8 秒顯示或收起第二列
+                      paintTab(tab[i], i, false);
+                      final boolean[] held = {false};
+                      final Runnable toggleRow = () -> {
+                          held[0] = true;
+                          more.setVisibility(more.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                      };
+                      tab[i].setOnTouchListener((v, event) -> {
+                          int action = event.getActionMasked();
+                          if (action == android.view.MotionEvent.ACTION_DOWN) {
+                              held[0] = false;
+                              v.postDelayed(toggleRow, 8000);
+                          } else if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+                              v.removeCallbacks(toggleRow);
+                          }
+                          return false;
+                      });
                       tab[i].setOnClickListener(v -> {
-                          for (int k = 0; k < COUNT; k++) tab[k].setAlpha(k == n ? 1f : 0.4f);
+                          if (held[0]) return; // 長按後放開，不切換分頁
+                          for (int k = 0; k < COUNT; k++) paintTab(tab[k], k, k == n);
                           if (n == FIXED_TAB && n == current && views.get(n) != null) views.get(n).loadUrl(FIXED); // 再按一次回到固定網站
                           show(n);
-                      });
-                      tab[i].setOnLongClickListener(v -> {
-                          more.setVisibility(more.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
-                          return true;
                       });
                       (i < ROW ? tabs : more).addView(tab[i], new LinearLayout.LayoutParams(0, rowH, 1));
                   }
@@ -480,6 +507,42 @@ jobs:
                   lockApp(root);
               }
 
+              // [V3.4.4｜2026-12-26 10:18:53] 第 15、25 頁的資料區對調：固定分頁原本的登入跟著移到第 25 頁
+              static String profile(int i) {
+                  return "account-" + (i == 24 ? 14 : i == 14 ? 24 : i);
+              }
+
+              // 舊版記住的網址也對調一次
+              void moveFixedTab() {
+                  if (prefs.getBoolean("fixedAt25", false)) return;
+                  String a = prefs.getString("page14", null), b = prefs.getString("page24", null);
+                  SharedPreferences.Editor edit = prefs.edit();
+                  if (b == null) edit.remove("page14"); else edit.putString("page14", b);
+                  if (a == null) edit.remove("page24"); else edit.putString("page24", a);
+                  edit.putBoolean("fixedAt25", true).apply();
+              }
+
+              // 分頁底色：每 5 個一色（上列淺、下列深）；使用中加橘框
+              void paintTab(Button b, int i, boolean on) {
+                  final int[] light = {0xFFFFE5E5, 0xFFFFF2CC, 0xFFE4F6DE, 0xFFE2F1FF, 0xFFF2E8FD};
+                  final int[] deep = {0xFFFFC9C9, 0xFFFFE29A, 0xFFC3EDB4, 0xFFBBDDFF, 0xFFE3CCFA};
+                  android.graphics.drawable.GradientDrawable face = new android.graphics.drawable.GradientDrawable();
+                  face.setColor((i < ROW ? light : deep)[i / 5 % 5]);
+                  if (on) face.setStroke((int) (2 * getResources().getDisplayMetrics().density), 0xFFF8B636);
+                  b.setBackground(face);
+              }
+
+              // [V3.4.4｜2026-12-26 10:25:50] 電腦版網頁：用電腦瀏覽器的身分開啟，可兩指縮放
+              void applyDesktop(WebView w, int i) {
+                  boolean on = prefs.getBoolean("desktop" + i, false);
+                  WebSettings s = w.getSettings();
+                  s.setUserAgentString(on ? WebSettings.getDefaultUserAgent(this)
+                          .replaceFirst("\\(.*?\\)", "(X11; Linux x86_64)").replace("Version/4.0 ", "").replace(" Mobile", "") : null);
+                  s.setUseWideViewPort(on);
+                  s.setLoadWithOverviewMode(on);
+                  s.setBuiltInZoomControls(true); // [V3.4.4｜2026-12-26 10:37:09] 兩指縮放
+                  s.setDisplayZoomControls(false);
+              }
               void show(int i) {
                   translateRun++;
                   if (panel != null) panel.setVisibility(View.GONE);
@@ -494,17 +557,25 @@ jobs:
                       }
                       w = new SelectWebView(this); // [V3.4.4｜2026-12-26 08:30:54]
                       // 必須在其他操作前指定設定檔，每個帳號的 Cookie 與儲存資料獨立
-                      WebViewCompat.setProfile(w, "account-" + i);
+                      WebViewCompat.setProfile(w, profile(i));
                       WebSettings s = w.getSettings();
                       s.setJavaScriptEnabled(true);
                       s.setDomStorageEnabled(true);
                       setupDownload(w);
+                      applyDesktop(w, i); // [V3.4.4｜2026-12-26 10:25:50]
                       w.setWebViewClient(new WebViewClient() {
                           @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView v, android.webkit.WebResourceRequest request) {
                               if (!blockAds || request.isForMainFrame() || !isAd(request.getUrl().getHost())) return null;
                               return new android.webkit.WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
                           }
                           @Override public void onPageFinished(WebView v, String u) {
+                          // [V3.4.4｜2026-12-26 10:25:50] 電腦版網頁：把版面寬度改成 1280，再縮到手機畫面寬
+                          // [V3.4.4｜2026-12-26 10:37:09] 網頁禁止縮放時也解除限制
+                          v.evaluateJavascript("(function(){var m=document.querySelector('meta[name=viewport]');"
+                                  + "if(m)m.content=m.content.replace(/(user-scalable|maximum-scale)\\s*=\\s*[\\w.]+\\s*,?/g,'')+',user-scalable=yes,maximum-scale=5';})()", null);
+                          if (prefs.getBoolean("desktop" + i, false)) v.evaluateJavascript("(function(){var m=document.querySelector('meta[name=viewport]');"
+                                  + "if(!m){m=document.createElement('meta');m.name='viewport';document.head.appendChild(m);}"
+                                  + "m.content='width=1280, initial-scale='+(screen.width/1280);})()", null);
                               // 把廣告留下的空位藏起來
                               if (blockAds) v.evaluateJavascript("(function(){var s=document.createElement('style');"
                                       + "s.textContent='ins.adsbygoogle,[id^=google_ads_],[id^=div-gpt-ad],[id^=taboola-]{display:none!important}';"
@@ -629,25 +700,44 @@ jobs:
               }
 
               // [V3.4.4｜2026-12-26 09:01:12] 點 ★ 最愛，在按鈕下方展開書籤
+              // [V3.4.4｜2026-12-26 10:34:34] 下拉選單改為緊密排列，去掉多餘空白
               void showMarkMenu(View anchor) {
                   final org.json.JSONArray list = loadList("bookmarks");
-                  android.widget.PopupMenu menu = new android.widget.PopupMenu(this, anchor);
-                  for (int i = 0; i < list.length(); i++)
-                      menu.getMenu().add(0, i, i, list.optJSONObject(i).optString("title"));
-                  final int add = list.length(), manage = add + 1;
-                  menu.getMenu().add(0, add, add, "➕ 加入目前網頁");
-                  menu.getMenu().add(0, manage, manage, "✏️ 管理書籤與首頁");
-                  final int clear = manage + 1;
-                  menu.getMenu().add(0, clear, clear, "🧹 清除搜尋紀錄"); // [V3.4.4｜2026-12-26 09:15:53]
-                  menu.setOnMenuItemClickListener(item -> {
-                      int id = item.getItemId();
-                      if (id == clear) { askClearSearch(); return true; }
-                      if (id == add) addEntry("bookmarks", views.get(current).getTitle(), views.get(current).getUrl());
-                      else if (id == manage) showList("bookmarks");
-                      else views.get(current).loadUrl(list.optJSONObject(id).optString("url"));
-                      return true;
+                  final LinearLayout rows = new LinearLayout(this);
+                  rows.setOrientation(LinearLayout.VERTICAL);
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.addView(rows);
+                  final PopupWindow menu = new PopupWindow(scroll, -2, -2, true);
+                  menu.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xFFFFFFFF));
+                  menu.setElevation(8 * getResources().getDisplayMetrics().density);
+                  for (int i = 0; i < list.length(); i++) {
+                      final String link = list.optJSONObject(i).optString("url");
+                      menuRow(menu, rows, list.optJSONObject(i).optString("title"), () -> views.get(current).loadUrl(link));
+                  }
+                  menuRow(menu, rows, "➕ 加入目前網頁", () -> addEntry("bookmarks", views.get(current).getTitle(), views.get(current).getUrl()));
+                  menuRow(menu, rows, "✏️ 管理書籤與首頁", () -> showList("bookmarks"));
+                  menuRow(menu, rows, "🧹 清除搜尋紀錄", this::askClearSearch);
+                  // 目前分頁切換電腦版／手機版網頁
+                  menuRow(menu, rows, prefs.getBoolean("desktop" + current, false) ? "📱 改回手機版網頁" : "🖥️ 電腦版網頁", () -> {
+                      prefs.edit().putBoolean("desktop" + current, !prefs.getBoolean("desktop" + current, false)).apply();
+                      applyDesktop(views.get(current), current);
+                      views.get(current).reload();
                   });
-                  menu.show();
+                  menu.showAsDropDown(anchor);
+              }
+
+              void menuRow(PopupWindow menu, LinearLayout rows, String text, Runnable run) {
+                  float d = getResources().getDisplayMetrics().density;
+                  TextView row = new TextView(this);
+                  row.setText(text);
+                  row.setTextSize(12);
+                  row.setTextColor(0xFF000000);
+                  row.setSingleLine();
+                  row.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                  row.setMaxWidth((int) (260 * d));
+                  row.setPadding((int) (8 * d), (int) (5 * d), (int) (8 * d), (int) (5 * d));
+                  row.setOnClickListener(v -> { menu.dismiss(); run.run(); });
+                  rows.addView(row, new LinearLayout.LayoutParams(-1, -2));
               }
 
               // [V3.4.4｜2026-12-26 09:15:53] 清除搜尋紀錄：搜尋畫面用的是獨立的預設資料區，清掉不會登出各分頁
@@ -674,13 +764,20 @@ jobs:
                           .show();
               }
 
+              // [V3.4.4｜2026-12-26 10:28:43] 書籤文字縮成原來的 75%
+              CharSequence small(CharSequence text) {
+                  android.text.SpannableString s = new android.text.SpannableString(text);
+                  s.setSpan(new android.text.style.RelativeSizeSpan(0.75f), 0, s.length(), 0);
+                  return s;
+              }
+
               void showList(String key) {
                   final boolean homes = key.equals("homes");
                   final org.json.JSONArray list = loadList(key);
-                  final String[] names = new String[list.length()];
+                  final CharSequence[] names = new CharSequence[list.length()];
                   for (int i = 0; i < names.length; i++) {
                       org.json.JSONObject o = list.optJSONObject(i);
-                      names[i] = (homes && i == 0 ? "（預設）" : "") + o.optString("title") + "\n" + o.optString("url");
+                      names[i] = small((homes && i == 0 ? "（預設）" : "") + o.optString("title") + "\n" + o.optString("url")); // [V3.4.4｜2026-12-26 10:28:43]
                   }
                   android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
                           .setTitle(homes ? "🏠 首頁（長按管理）" : "📁 書籤（長按刪除）")
@@ -803,6 +900,8 @@ jobs:
                   final WebView result = new WebView(this);
                   result.getSettings().setJavaScriptEnabled(true);
                   result.getSettings().setDomStorageEnabled(true);
+                  result.getSettings().setBuiltInZoomControls(true); // [V3.4.4｜2026-12-26 10:37:09]
+                  result.getSettings().setDisplayZoomControls(false);
                   result.setWebViewClient(new WebViewClient());
                   layout.addView(close, new LinearLayout.LayoutParams(-1, -2));
                   layout.addView(result, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -1215,11 +1314,11 @@ jobs:
                   LinearLayout page = new LinearLayout(this);
                   page.setOrientation(LinearLayout.VERTICAL);
                   page.setBackgroundColor(0xFFE9F4E4);
-                  int pad = (int) (24 * getResources().getDisplayMetrics().density);
+                  int pad = (int) (8 * getResources().getDisplayMetrics().density);
                   page.setPadding(pad, pad, pad, pad);
                   TextView info = new TextView(this);
-                  info.setTextSize(16);
-                  info.setLineSpacing(0, 1.5f);
+                  info.setTextSize(13); // [V3.4.4｜2026-12-26 10:37:09] 去掉多餘空白
+                  info.setLineSpacing(0, 1f);
                   info.setTextIsSelectable(false);
                   info.setText("開發者資訊\n\n"
                           + "名稱：治喬視窗\n"
@@ -1689,12 +1788,9 @@ jobs:
                       org.json.JSONArray list = all.optJSONArray(key);
                       if (list == null || list.length() == 0) continue;
                       int i = Integer.parseInt(key);
-                      // 電腦第 25 頁（最後一頁）放手機第 15 頁（GitHub），電腦第 15 頁改放手機第 25 頁
-                      org.json.JSONArray last = all.optJSONArray("24");
-                      if (i == 24) i = FIXED_TAB;
-                      else if (i == FIXED_TAB && last != null && last.length() > 0) i = 24;
-                      else if (i >= COUNT) { skipped++; continue; }
-                      android.webkit.CookieManager cm = ProfileStore.getInstance().getOrCreateProfile("account-" + i).getCookieManager();
+                      // [V3.4.4｜2026-12-26 10:18:53] 電腦和手機分頁數相同，同號對應
+                      if (i < 0 || i >= COUNT) { skipped++; continue; }
+                      android.webkit.CookieManager cm = ProfileStore.getInstance().getOrCreateProfile(profile(i)).getCookieManager();
                       for (int k = 0; k < list.length(); k++) {
                           org.json.JSONObject c = list.optJSONObject(k);
                           if (c == null) continue;
@@ -1727,7 +1823,7 @@ jobs:
               void exportAccounts(android.net.Uri target, String password) {
                   try {
                       for (int i : views.keySet())
-                          ProfileStore.getInstance().getOrCreateProfile("account-" + i).getCookieManager().flush();
+                          ProfileStore.getInstance().getOrCreateProfile(profile(i)).getCookieManager().flush();
                       File src = new File(getApplicationInfo().dataDir, "app_webview");
                       java.io.ByteArrayOutputStream plain = new java.io.ByteArrayOutputStream();
                       try (ZipOutputStream zos = new ZipOutputStream(plain)) {
@@ -1841,7 +1937,7 @@ jobs:
                   if (box != null) box.removeCallbacks(translateTick);
                   if (prefs != null)
                       for (int i : views.keySet())
-                          ProfileStore.getInstance().getOrCreateProfile("account-" + i).getCookieManager().flush();
+                          ProfileStore.getInstance().getOrCreateProfile(profile(i)).getCookieManager().flush();
               }
 
               @Override public void onBackPressed() {
