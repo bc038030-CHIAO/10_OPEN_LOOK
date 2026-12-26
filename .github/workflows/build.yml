@@ -37,6 +37,7 @@
 #   35. 分頁改為微圓角
 #   36. 分頁標籤列再降低（約 16dp）
 #   37. 複製、貼上選單的字放大
+#   38. 搜尋改用 DuckDuckGo 並關閉搜尋廣告（清除搜尋紀錄一併適用）
 # [V3.4.1｜2026-12-26]
 #   1. 長按 30 秒才出現「修改密碼」
 #   2. 開發者資訊的文字改為不能長按選取複製
@@ -507,7 +508,8 @@ jobs:
                       if (s.isEmpty()) return true;
                       if (!s.matches("(?i)^https?://.*")) {
                         // 有空格或沒有「.」就當成關鍵字，用 Google 搜尋
-                        if (s.contains(" ") || !s.contains(".")) s = "https://www.google.com/search?q=" + android.net.Uri.encode(s);
+                        // [V3.4.4｜2026-12-26 11:24:36] 搜尋改用 DuckDuckGo，k1=-1 關閉廣告
+                        if (s.contains(" ") || !s.contains(".")) s = "https://duckduckgo.com/?k1=-1&q=" + android.net.Uri.encode(s);
                         else s = "https://" + s;
                     }
                       views.get(current).loadUrl(s);
@@ -773,7 +775,9 @@ jobs:
                               for (WebView v : views.values()) v.clearHistory();
                               // 停在搜尋結果頁的分頁，下次改開首頁
                               for (int i = 0; i < COUNT; i++)
-                                  if (prefs.getString("page" + i, "").startsWith("https://www.google.com/search")) {
+                                  // [V3.4.4｜2026-12-26 11:24:36] 搜尋改用 DuckDuckGo，k1=-1 關閉廣告
+                                  if (prefs.getString("page" + i, "").startsWith("https://www.google.com/search")
+                                          || prefs.getString("page" + i, "").startsWith("https://duckduckgo.com/")) {
                                       prefs.edit().putString("page" + i, homeUrl()).apply();
                                       if (views.get(i) != null) views.get(i).loadUrl(homeUrl());
                                   }
@@ -1042,7 +1046,8 @@ jobs:
                       return true;
                   });
                   dialog.setOnDismissListener(d -> { layout.removeView(result); result.destroy(); });
-                  result.loadUrl("https://www.google.com/search?q=" + android.net.Uri.encode(text));
+                  // [V3.4.4｜2026-12-26 11:24:36] 搜尋改用 DuckDuckGo，k1=-1 關閉廣告
+                  result.loadUrl("https://duckduckgo.com/?k1=-1&q=" + android.net.Uri.encode(text));
                   dialog.show();
               }
               // ── 自動翻譯：直接把網頁上的外文換成中文，不離開原網頁，登入狀態不受影響 ──
