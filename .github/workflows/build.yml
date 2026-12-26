@@ -40,6 +40,7 @@
 #   38. 搜尋改用 DuckDuckGo 並關閉搜尋廣告（清除搜尋紀錄一併適用）
 #   39. 搜尋、複製選單改為圓角細框
 #   40. ★ 選單、標題選單、對話框統一改為圓角細框
+#   41. 長按 10 秒就出現「修改密碼」（原 30 秒）
 # [V3.4.1｜2026-12-26]
 #   1. 長按 30 秒才出現「修改密碼」
 #   2. 開發者資訊的文字改為不能長按選取複製
@@ -1498,7 +1499,8 @@ jobs:
                   final Runnable reveal = () -> change.setVisibility(View.VISIBLE);
                   info.setOnTouchListener((v, event) -> {
                       int action = event.getActionMasked();
-                      if (action == android.view.MotionEvent.ACTION_DOWN) v.postDelayed(reveal, 30000);
+                      // [V3.4.4｜2026-12-26 12:08:35] 長按時間由 30 秒改為 10 秒，才出現「修改密碼」
+                      if (action == android.view.MotionEvent.ACTION_DOWN) v.postDelayed(reveal, 10000);
                       else if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) v.removeCallbacks(reveal);
                       return true;
                   });
