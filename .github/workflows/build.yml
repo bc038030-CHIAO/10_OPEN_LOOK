@@ -6,6 +6,9 @@
 #   4. 版號從 V3.4.4 起自動累加
 #   5. 備份直接使用登入密碼，指紋解鎖也不再詢問
 #   6. 備份名稱改為「治喬視窗備份檔(日期-時間)」，時間到秒（yyyyMMdd-HHmmss）
+#   7. 首頁和書籤改成和電腦版一樣：預設首頁清單、書籤清單
+#   8. 點 ★ 最愛才在下方展開書籤
+#   9. 上一頁、下一頁、首頁、最愛四個按鈕寬度一致
 # [V3.4.1｜2026-12-26]
 #   1. 長按 30 秒才出現「修改密碼」
 #   2. 開發者資訊的文字改為不能長按選取複製
@@ -392,23 +395,17 @@ jobs:
                   Button home = new Button(this), mark = new Button(this);
                   home.setText("⌂");
                   mark.setText("★");
-                  // 點一下回首頁；按住 5 秒把目前網頁設為這個分頁的首頁
+                  // [V3.4.4｜2026-12-26 08:58:38] 點一下回預設首頁；長按 3 秒把目前網頁設為預設首頁（同電腦版）
                   final boolean[] homeSaved = {false};
                   final Runnable saveHome = () -> {
                       homeSaved[0] = true;
-                      String link = views.get(current).getUrl();
-                      if (current == FIXED_TAB) {
-                          Toast.makeText(this, "這個分頁的首頁是固定的", Toast.LENGTH_SHORT).show();
-                      } else if (link != null) {
-                          prefs.edit().putString("home" + current, link).apply();
-                          Toast.makeText(this, "已將目前網頁設為首頁", Toast.LENGTH_SHORT).show();
-                      }
+                      askSetHome();
                   };
                   home.setOnTouchListener((v, event) -> {
                       int action = event.getActionMasked();
                       if (action == android.view.MotionEvent.ACTION_DOWN) {
                           homeSaved[0] = false;
-                          v.postDelayed(saveHome, 5000);
+                          v.postDelayed(saveHome, 3000);
                       } else if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
                           v.removeCallbacks(saveHome);
                       }
@@ -416,9 +413,9 @@ jobs:
                   });
                   home.setOnClickListener(v -> {
                       if (homeSaved[0]) return; // 剛設定完首頁，放開手指時不要跳頁
-                      views.get(current).loadUrl(current == FIXED_TAB ? FIXED : prefs.getString("home" + current, "https://claude.ai"));
+                      views.get(current).loadUrl(current == FIXED_TAB ? FIXED : homeUrl());
                   });
-                  mark.setOnClickListener(v -> showBookmarks());
+                  mark.setOnClickListener(v -> showMarkMenu(v)); // [V3.4.4｜2026-12-26 09:01:12]
                   for (Button b : new Button[]{home, mark}) {
                       b.setTextSize(14);
                       b.setMinWidth(0);
@@ -429,6 +426,11 @@ jobs:
                   }
                   bar.addView(home, new LinearLayout.LayoutParams(-2, rowH));
                   bar.addView(mark, new LinearLayout.LayoutParams(-2, rowH));
+                  // [V3.4.4｜2026-12-26 09:01:51] ◀ ▶ ⌂ ★ 寬度一致
+                  for (Button b : new Button[]{back, forward, home, mark}) {
+                      b.setPadding(0, 0, 0, 0);
+                      b.getLayoutParams().width = rowH;
+                  }
                   bar.addView(url, new LinearLayout.LayoutParams(0, rowH, 1));
                   bar.addView(reload, new LinearLayout.LayoutParams(-2, rowH));
                   bar.addView(translate, new LinearLayout.LayoutParams(-2, rowH));
@@ -530,10 +532,10 @@ jobs:
                       if (i == FIXED_TAB) prefs.edit().putString("page" + i, FIXED).apply();
                       box.addView(w);
                       views.put(i, w);
-                      w.loadUrl(prefs.getString("page" + i, "https://claude.ai"));
+                      w.loadUrl(prefs.getString("page" + i, homeUrl()));
                   }
                   for (WebView v : views.values()) v.setVisibility(v == w ? View.VISIBLE : View.GONE);
-                  url.setText(prefs.getString("page" + i, "https://claude.ai"));
+                  url.setText(prefs.getString("page" + i, homeUrl()));
               }
 
               boolean isAd(String host) {
@@ -557,48 +559,161 @@ jobs:
                   translateButton.setPadding(16, 0, 16, 0);
               }
 
-              // ── 書籤：所有分頁共用，點一下開啟，長按刪除 ──
-              void showBookmarks() {
-                  org.json.JSONArray saved;
-                  try { saved = new org.json.JSONArray(prefs.getString("bookmarks", "[]")); }
-                  catch (Exception e) { saved = new org.json.JSONArray(); }
-                  final org.json.JSONArray list = saved;
-                  final java.util.ArrayList<String> names = new java.util.ArrayList<>();
-                  for (int i = 0; i < list.length(); i++) {
+              // [V3.4.4｜2026-12-26 08:58:38] ── 首頁清單和書籤：所有分頁共用（同電腦版）──
+             
+
+              org.json.JSONArray loadList(String key) {
+                  try {
+                      if (key.equals("homes") && !prefs.contains("homes")) {
+                          // 第一次：Claude 當預設，並帶入舊版各分頁設定過的首頁
+                          org.json.JSONArray first = new org.json.JSONArray();
+                          putEntry(first, "Claude", "https://claude.ai");
+                          for (int i = 0; i < COUNT; i++) {
+                              String old = prefs.getString("home" + i, null);
+                              if (old != null && indexOfUrl(first, old) < 0) putEntry(first, old, old);
+                          }
+                          saveList("homes", first);
+                      }
+                      return new org.json.JSONArray(prefs.getString(key, "[]"));
+                  } catch (org.json.JSONException e) {
+                      return new org.json.JSONArray();
+                  }
+              }
+
+              void saveList(String key, org.json.JSONArray list) {
+                  prefs.edit().putString(key, list.toString()).apply();
+              }
+
+              void putEntry(org.json.JSONArray list, String title, String link) throws org.json.JSONException {
+                  list.put(new org.json.JSONObject().put("title", title == null || title.isEmpty() ? link : title).put("url", link));
+              }
+
+              int indexOfUrl(org.json.JSONArray list, String link) {
+                  for (int i = 0; i < list.length(); i++)
+                      if (link.equals(list.optJSONObject(i).optString("url"))) return i;
+                  return -1;
+              }
+
+              String homeUrl() {
+                  org.json.JSONObject first = loadList("homes").optJSONObject(0);
+                  return first == null ? "https://claude.ai" : first.optString("url");
+              }
+
+              void makeDefault(String title, String link) {
+                  org.json.JSONArray old = loadList("homes"), next = new org.json.JSONArray();
+                  try {
+                      putEntry(next, title, link);
+                      for (int i = 0; i < old.length(); i++)
+                          if (!link.equals(old.optJSONObject(i).optString("url"))) next.put(old.optJSONObject(i));
+                  } catch (org.json.JSONException e) { return; }
+                  saveList("homes", next);
+                  Toast.makeText(this, "已設為首頁", Toast.LENGTH_SHORT).show();
+              }
+
+              void askSetHome() {
+                  final String link = views.get(current).getUrl(), title = views.get(current).getTitle();
+                  if (link == null || !link.startsWith("http")) return;
+                  new android.app.AlertDialog.Builder(this)
+                          .setTitle("是否設為首頁？")
+                          .setMessage(link)
+                          .setPositiveButton("確定", (d, w) -> makeDefault(title, link))
+                          .setNegativeButton("取消", null)
+                          .show();
+              }
+
+              // [V3.4.4｜2026-12-26 09:01:12] 點 ★ 最愛，在按鈕下方展開書籤
+              void showMarkMenu(View anchor) {
+                  final org.json.JSONArray list = loadList("bookmarks");
+                  android.widget.PopupMenu menu = new android.widget.PopupMenu(this, anchor);
+                  for (int i = 0; i < list.length(); i++)
+                      menu.getMenu().add(0, i, i, list.optJSONObject(i).optString("title"));
+                  final int add = list.length(), manage = add + 1;
+                  menu.getMenu().add(0, add, add, "➕ 加入目前網頁");
+                  menu.getMenu().add(0, manage, manage, "✏️ 管理書籤與首頁");
+                  menu.setOnMenuItemClickListener(item -> {
+                      int id = item.getItemId();
+                      if (id == add) addEntry("bookmarks", views.get(current).getTitle(), views.get(current).getUrl());
+                      else if (id == manage) showList("bookmarks");
+                      else views.get(current).loadUrl(list.optJSONObject(id).optString("url"));
+                      return true;
+                  });
+                  menu.show();
+              }
+
+              void showList(String key) {
+                  final boolean homes = key.equals("homes");
+                  final org.json.JSONArray list = loadList(key);
+                  final String[] names = new String[list.length()];
+                  for (int i = 0; i < names.length; i++) {
                       org.json.JSONObject o = list.optJSONObject(i);
-                      names.add(o.optString("title") + "\n" + o.optString("url"));
+                      names[i] = (homes && i == 0 ? "（預設）" : "") + o.optString("title") + "\n" + o.optString("url");
                   }
                   android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
-                          .setTitle("書籤（長按刪除）")
-                          .setItems(names.toArray(new String[0]), (d, i) ->
-                                  views.get(current).loadUrl(list.optJSONObject(i).optString("url")))
-                          .setPositiveButton("加入目前網頁", (d, w) -> addBookmark(list))
-                          .setNegativeButton("關閉", null)
+                          .setTitle(homes ? "🏠 首頁（長按管理）" : "📁 書籤（長按刪除）")
+                          .setItems(names, (d, i) -> views.get(current).loadUrl(list.optJSONObject(i).optString("url")))
+                          .setPositiveButton("加入目前網頁", (d, w) ->
+                                  addEntry(key, views.get(current).getTitle(), views.get(current).getUrl()))
+                          .setNeutralButton("手動新增", (d, w) -> askNew(key))
+                          .setNegativeButton(homes ? "看書籤" : "首頁清單", (d, w) -> showList(homes ? "bookmarks" : "homes"))
                           .create();
                   dialog.show();
                   dialog.getListView().setOnItemLongClickListener((parent, view, i, id) -> {
-                      list.remove(i);
-                      prefs.edit().putString("bookmarks", list.toString()).apply();
                       dialog.dismiss();
-                      showBookmarks();
+                      if (!homes) {
+                          list.remove(i);
+                          saveList(key, list);
+                          showList(key);
+                          return true;
+                      }
+                      org.json.JSONObject o = list.optJSONObject(i);
+                      new android.app.AlertDialog.Builder(this)
+                              .setTitle(o.optString("title"))
+                              .setItems(new String[]{"設為預設", "刪除"}, (d, which) -> {
+                                  if (which == 0) makeDefault(o.optString("title"), o.optString("url"));
+                                  else {
+                                      list.remove(i);
+                                      saveList(key, list);
+                                  }
+                                  showList(key);
+                              })
+                              .show();
                       return true;
                   });
               }
 
-              void addBookmark(org.json.JSONArray list) {
-                  String link = views.get(current).getUrl(), title = views.get(current).getTitle();
+              void addEntry(String key, String title, String link) {
                   if (link == null) return;
-                  for (int i = 0; i < list.length(); i++) {
-                      if (link.equals(list.optJSONObject(i).optString("url"))) {
-                          Toast.makeText(this, "這一頁已經在書籤裡", Toast.LENGTH_SHORT).show();
-                          return;
-                      }
+                  org.json.JSONArray list = loadList(key);
+                  if (indexOfUrl(list, link) >= 0) {
+                      Toast.makeText(this, "這個網址已經在清單裡", Toast.LENGTH_SHORT).show();
+                      return;
                   }
-                  try {
-                      list.put(new org.json.JSONObject().put("title", title == null || title.isEmpty() ? link : title).put("url", link));
-                  } catch (org.json.JSONException e) { return; }
-                  prefs.edit().putString("bookmarks", list.toString()).apply();
-                  Toast.makeText(this, "已加入書籤", Toast.LENGTH_SHORT).show();
+                  try { putEntry(list, title, link); } catch (org.json.JSONException e) { return; }
+                  saveList(key, list);
+                  Toast.makeText(this, key.equals("homes") ? "已新增首頁" : "已加入書籤", Toast.LENGTH_SHORT).show();
+              }
+
+              void askNew(String key) {
+                  LinearLayout fields = new LinearLayout(this);
+                  fields.setOrientation(LinearLayout.VERTICAL);
+                  EditText name = new EditText(this), link = new EditText(this);
+                  name.setHint("名稱");
+                  link.setHint("網址");
+                  link.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+                  fields.addView(name);
+                  fields.addView(link);
+                  new android.app.AlertDialog.Builder(this)
+                          .setTitle(key.equals("homes") ? "新增首頁" : "新增書籤")
+                          .setView(fields)
+                          .setPositiveButton("新增", (d, w) -> {
+                              String to = link.getText().toString().trim();
+                              if (to.isEmpty()) return;
+                              if (!to.matches("(?i)^https?://.*")) to = "https://" + to;
+                              addEntry(key, name.getText().toString().trim(), to);
+                              showList(key);
+                          })
+                          .setNegativeButton("取消", null)
+                          .show();
               }
 
               // [V3.4.4｜2026-12-26 08:30:54]「搜尋」併入 複製／全選 選單，字體大小一致；移除右側灰色搜尋按鈕
