@@ -9,6 +9,8 @@
 #   7. 首頁和書籤改成和電腦版一樣：預設首頁清單、書籤清單
 #   8. 點 ★ 最愛才在下方展開書籤
 #   9. 上一頁、下一頁、首頁、最愛四個按鈕寬度一致
+#   10. ★ 選單加入「清除搜尋紀錄」（不影響各分頁登入）
+#   11. 下載覆蓋不了舊檔時，點選舊檔授權後用原檔名儲存
 # [V3.4.1｜2026-12-26]
 #   1. 長按 30 秒才出現「修改密碼」
 #   2. 開發者資訊的文字改為不能長按選取複製
@@ -630,14 +632,41 @@ jobs:
                   final int add = list.length(), manage = add + 1;
                   menu.getMenu().add(0, add, add, "➕ 加入目前網頁");
                   menu.getMenu().add(0, manage, manage, "✏️ 管理書籤與首頁");
+                  final int clear = manage + 1;
+                  menu.getMenu().add(0, clear, clear, "🧹 清除搜尋紀錄"); // [V3.4.4｜2026-12-26 09:15:53]
                   menu.setOnMenuItemClickListener(item -> {
                       int id = item.getItemId();
+                      if (id == clear) { askClearSearch(); return true; }
                       if (id == add) addEntry("bookmarks", views.get(current).getTitle(), views.get(current).getUrl());
                       else if (id == manage) showList("bookmarks");
                       else views.get(current).loadUrl(list.optJSONObject(id).optString("url"));
                       return true;
                   });
                   menu.show();
+              }
+
+              // [V3.4.4｜2026-12-26 09:15:53] 清除搜尋紀錄：搜尋畫面用的是獨立的預設資料區，清掉不會登出各分頁
+              void askClearSearch() {
+                  new android.app.AlertDialog.Builder(this)
+                          .setTitle("清除搜尋紀錄？")
+                          .setMessage("清除搜尋畫面的紀錄和暫存，以及分頁的上一頁紀錄。各分頁的登入不受影響。")
+                          .setPositiveButton("清除", (d, w) -> {
+                              android.webkit.CookieManager.getInstance().removeAllCookies(null);
+                              android.webkit.WebStorage.getInstance().deleteAllData();
+                              WebView temp = new WebView(this); // 沒指定分頁設定檔，只清搜尋畫面的暫存
+                              temp.clearCache(true);
+                              temp.destroy();
+                              for (WebView v : views.values()) v.clearHistory();
+                              // 停在搜尋結果頁的分頁，下次改開首頁
+                              for (int i = 0; i < COUNT; i++)
+                                  if (prefs.getString("page" + i, "").startsWith("https://www.google.com/search")) {
+                                      prefs.edit().putString("page" + i, homeUrl()).apply();
+                                      if (views.get(i) != null) views.get(i).loadUrl(homeUrl());
+                                  }
+                              Toast.makeText(this, "搜尋紀錄已清除", Toast.LENGTH_SHORT).show();
+                          })
+                          .setNegativeButton("取消", null)
+                          .show();
               }
 
               void showList(String key) {
@@ -1390,6 +1419,56 @@ jobs:
                   return !nameTaken(name);
               }
 
+              // [V3.4.4｜2026-12-26 09:17:59] 舊檔不是這次安裝的 App 建立的，Android 要使用者點選一次才允許刪除
+              static final int REQ_REPLACE = 7341;
+              String replaceName;
+              java.util.function.Consumer<String> replaceSave;
+
+              void askPickOld(String name, java.util.function.Consumer<String> save) {
+                  new android.app.AlertDialog.Builder(this)
+                          .setTitle("需要授權才能覆蓋")
+                          .setMessage("請在下一個畫面點選「下載」資料夾裡的舊檔案：\n\n" + name)
+                          .setPositiveButton("選舊檔案", (d, w) -> {
+                              replaceName = name;
+                              replaceSave = save;
+                              android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
+                              i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+                              i.setType("*/*");
+                              i.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                                      android.net.Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload"));
+                              try {
+                                  startActivityForResult(i, REQ_REPLACE);
+                              } catch (android.content.ActivityNotFoundException e) {
+                                  Toast.makeText(this, "這支手機打不開系統資料夾", Toast.LENGTH_LONG).show();
+                              }
+                          })
+                          .setNegativeButton("取消下載", null)
+                          .show();
+              }
+
+              void replacePicked(android.net.Uri picked) {
+                  final String name = replaceName;
+                  final java.util.function.Consumer<String> save = replaceSave;
+                  replaceName = null;
+                  replaceSave = null;
+                  if (name == null || save == null) return;
+                  String chosen = "";
+                  try (android.database.Cursor c = getContentResolver().query(picked,
+                          new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                      if (c != null && c.moveToFirst()) chosen = String.valueOf(c.getString(0));
+                  } catch (Exception e) { }
+                  if (!name.equals(chosen)) { // 避免誤刪別的檔案
+                      Toast.makeText(this, "選到的不是同名檔案，沒有刪除任何東西", Toast.LENGTH_LONG).show();
+                      askPickOld(name, save);
+                      return;
+                  }
+                  boolean gone = false;
+                  try { gone = android.provider.DocumentsContract.deleteDocument(getContentResolver(), picked); }
+                  catch (Exception e) { }
+                  if (gone && removeOld(name)) save.accept(name); // 若還有其他同名紀錄一併清掉
+                  else Toast.makeText(this, "舊檔案無法刪除，已取消下載", Toast.LENGTH_LONG).show();
+              }
+
               void askOverwrite(String name, java.util.function.Consumer<String> save) {
                   if (!nameTaken(name)) { save.accept(name); return; }
                   new android.app.AlertDialog.Builder(this)
@@ -1397,10 +1476,7 @@ jobs:
                           .setMessage(name + "\n\n要覆蓋舊檔案嗎？")
                           .setPositiveButton("覆蓋", (d, w) -> {
                               if (removeOld(name)) save.accept(name);
-                              else {
-                                  Toast.makeText(this, "舊檔案無法覆蓋，改用新名稱儲存", Toast.LENGTH_LONG).show();
-                                  save.accept(newName(name));
-                              }
+                              else askPickOld(name, save); // [V3.4.4｜2026-12-26 09:17:59]
                           })
                           .setNeutralButton("保留兩個", (d, w) -> save.accept(newName(name)))
                           .setNegativeButton("取消", null)
@@ -1461,6 +1537,12 @@ jobs:
 
               // 選完檔案交回網頁；取消時也要回傳 null，否則下次點上傳會沒反應
               @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
+                  // [V3.4.4｜2026-12-26 09:17:59]
+                  if (request == REQ_REPLACE) {
+                      if (result == RESULT_OK && data != null && data.getData() != null) replacePicked(data.getData());
+                      else { replaceName = null; replaceSave = null; Toast.makeText(this, "已取消下載", Toast.LENGTH_SHORT).show(); }
+                      return;
+                  }
                   super.onActivityResult(request, result, data);
                   if (request == REQ_OPEN) {
                       if (result == RESULT_OK && data != null && data.getData() != null) openPicked(data.getData());
