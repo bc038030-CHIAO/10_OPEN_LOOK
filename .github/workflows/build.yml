@@ -36,6 +36,7 @@
 #   34. 分頁框線改細
 #   35. 分頁改為微圓角
 #   36. 分頁標籤列再降低（約 16dp）
+#   37. 複製、貼上選單的字放大
 # [V3.4.1｜2026-12-26]
 #   1. 長按 30 秒才出現「修改密碼」
 #   2. 開發者資訊的文字改為不能長按選取複製
@@ -959,9 +960,10 @@ jobs:
                       for (android.view.MenuItem item : items) {
                           TextView cell = new TextView(getContext());
                           cell.setText(item.getTitle());
-                          cell.setTextSize(12);
+                          // [V3.4.4｜2026-12-26 11:17:02] 複製貼上選單字放大
+                          cell.setTextSize(16);
                           cell.setTextColor(0xFF000000);
-                          cell.setPadding((int) (4 * d), (int) (5 * d), (int) (4 * d), (int) (5 * d)); // [V3.4.4｜2026-12-26 10:47:29] 寬度貼著文字
+                          cell.setPadding((int) (6 * d), (int) (8 * d), (int) (6 * d), (int) (8 * d)); // [V3.4.4｜2026-12-26 10:47:29] 寬度貼著文字
                           cell.setOnClickListener(v -> {
                               hideBubble();
                               if (item.getItemId() == 0x5A51) searchSelection(m);
