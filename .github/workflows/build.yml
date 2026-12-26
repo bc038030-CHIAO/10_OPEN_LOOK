@@ -11,6 +11,9 @@
 #   9. 上一頁、下一頁、首頁、最愛四個按鈕寬度一致
 #   10. ★ 選單加入「清除搜尋紀錄」（不影響各分頁登入）
 #   11. 下載覆蓋不了舊檔時，點選舊檔授權後用原檔名儲存
+#   12. 覆蓋舊檔改為授權一次「所有檔案存取權」，之後不再跳出選檔畫面（Android 11 以上）
+#   13. 密碼畫面加上「顯示密碼／隱藏密碼」按鈕（同電腦版）
+#   14. 顯示密碼改為簡潔眼睛圖示（閉眼＝隱藏，開眼＝顯示），放在密碼欄右側
 # [V3.4.1｜2026-12-26]
 #   1. 長按 30 秒才出現「修改密碼」
 #   2. 開發者資訊的文字改為不能長按選取複製
@@ -99,6 +102,8 @@ jobs:
             <uses-permission android:name="android.permission.INTERNET"/>
             <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
             <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
+            <!-- [V3.4.4｜2026-12-26 09:34:00] 覆蓋其他 App 建立的下載檔 -->
+            <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
             <!-- [V3.4.4｜2026-12-26 08:30:54] 套用自訂樣式，隱藏選取水滴 -->
             <application android:icon="@drawable/ic" android:label="治喬視窗" android:theme="@style/AppTheme">
               <activity android:name=".MainActivity" android:exported="true"
@@ -946,6 +951,32 @@ jobs:
                   EditText first = passwordField("密碼"), second = passwordField("再輸入一次");
                   fields.addView(first);
                   if (confirm) fields.addView(second);
+                  // [V3.4.4｜2026-12-26 09:36:32] 顯示／隱藏密碼（同電腦版）
+                  android.widget.ImageButton eye = new android.widget.ImageButton(this);
+                  eye.setImageResource(R.drawable.eye_closed);
+                  eye.setBackgroundColor(0); // [V3.4.4｜2026-12-26 09:37:20] 只用圖示
+                  eye.setContentDescription("顯示密碼");
+                  final boolean[] shown = {false};
+                  eye.setOnClickListener(v -> {
+                      shown[0] = !shown[0];
+                      for (EditText e : new EditText[]{first, second}) {
+                          int at = e.getSelectionEnd();
+                          e.setInputType(android.text.InputType.TYPE_CLASS_TEXT | (shown[0]
+                                  ? android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                                  : android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD));
+                          e.setSelection(Math.max(at, 0));
+                      }
+                      eye.setImageResource(shown[0] ? R.drawable.eye_open : R.drawable.eye_closed);
+                      eye.setContentDescription(shown[0] ? "隱藏密碼" : "顯示密碼");
+                  });
+                  // [V3.4.4｜2026-12-26 09:42:31] 圖示放在密碼欄右側
+                  int size = (int) (48 * getResources().getDisplayMetrics().density);
+                  FrameLayout line = new FrameLayout(this);
+                  fields.removeView(first);
+                  first.setPadding(first.getPaddingLeft(), first.getPaddingTop(), size, first.getPaddingBottom());
+                  line.addView(first, new FrameLayout.LayoutParams(-1, -2));
+                  line.addView(eye, new FrameLayout.LayoutParams(size, size, android.view.Gravity.END | android.view.Gravity.CENTER_VERTICAL));
+                  fields.addView(line, 0);
                   android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
                           .setTitle(title)
                           .setView(fields)
@@ -1469,6 +1500,43 @@ jobs:
                   else Toast.makeText(this, "舊檔案無法刪除，已取消下載", Toast.LENGTH_LONG).show();
               }
 
+              // [V3.4.4｜2026-12-26 09:34:00] 第一次覆蓋時到系統設定開啟權限，開一次以後就直接覆蓋
+              static final int REQ_ALL_FILES = 7342;
+
+              @android.annotation.TargetApi(30)
+              void askAllFiles(String name, java.util.function.Consumer<String> save) {
+                  new android.app.AlertDialog.Builder(this)
+                          .setTitle("需要授權一次")
+                          .setMessage("請在下一個畫面開啟「允許存取所有檔案」，再按返回。以後覆蓋不會再詢問授權。")
+                          .setPositiveButton("去開啟", (d, w) -> {
+                              replaceName = name;
+                              replaceSave = save;
+                              try {
+                                  startActivityForResult(new android.content.Intent(
+                                          android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                          android.net.Uri.parse("package:" + getPackageName())), REQ_ALL_FILES);
+                              } catch (android.content.ActivityNotFoundException e) {
+                                  askPickOld(name, save); // 手機沒有這個設定畫面時，改用選舊檔案
+                              }
+                          })
+                          .setNeutralButton("保留兩個", (d, w) -> save.accept(newName(name)))
+                          .setNegativeButton("取消下載", null)
+                          .show();
+              }
+
+              @android.annotation.TargetApi(30)
+              void allFilesReturned() {
+                  final String name = replaceName;
+                  final java.util.function.Consumer<String> save = replaceSave;
+                  replaceName = null;
+                  replaceSave = null;
+                  if (name == null || save == null) return;
+                  if (!android.os.Environment.isExternalStorageManager())
+                      Toast.makeText(this, "沒有開啟權限，已取消下載", Toast.LENGTH_LONG).show();
+                  else if (removeOld(name)) save.accept(name);
+                  else Toast.makeText(this, "舊檔案無法刪除，已取消下載", Toast.LENGTH_LONG).show();
+              }
+
               void askOverwrite(String name, java.util.function.Consumer<String> save) {
                   if (!nameTaken(name)) { save.accept(name); return; }
                   new android.app.AlertDialog.Builder(this)
@@ -1476,6 +1544,8 @@ jobs:
                           .setMessage(name + "\n\n要覆蓋舊檔案嗎？")
                           .setPositiveButton("覆蓋", (d, w) -> {
                               if (removeOld(name)) save.accept(name);
+                              else if (android.os.Build.VERSION.SDK_INT >= 30 && !android.os.Environment.isExternalStorageManager())
+                                  askAllFiles(name, save); // [V3.4.4｜2026-12-26 09:34:00]
                               else askPickOld(name, save); // [V3.4.4｜2026-12-26 09:17:59]
                           })
                           .setNeutralButton("保留兩個", (d, w) -> save.accept(newName(name)))
@@ -1538,6 +1608,7 @@ jobs:
               // 選完檔案交回網頁；取消時也要回傳 null，否則下次點上傳會沒反應
               @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
                   // [V3.4.4｜2026-12-26 09:17:59]
+                  if (request == REQ_ALL_FILES) { allFilesReturned(); return; } // [V3.4.4｜2026-12-26 09:34:00]
                   if (request == REQ_REPLACE) {
                       if (result == RESULT_OK && data != null && data.getData() != null) replacePicked(data.getData());
                       else { replaceName = null; replaceSave = null; Toast.makeText(this, "已取消下載", Toast.LENGTH_SHORT).show(); }
@@ -1797,6 +1868,25 @@ jobs:
               <item name="android:textSelectHandleRight">@drawable/no_handle</item>
             </style>
           </resources>
+          END_OF_FILE
+          cat > app/src/main/res/drawable/eye_closed.xml <<'END_OF_FILE'
+          <!-- [V3.4.4｜2026-12-26 09:42:31] 密碼欄的眼睛圖示 -->
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp" android:height="24dp"
+              android:viewportWidth="24" android:viewportHeight="24">
+            <path android:strokeColor="#666666" android:strokeWidth="2" android:strokeLineCap="round"
+                android:strokeLineJoin="round" android:fillColor="#00000000" android:pathData="M2,10Q12,20 22,10"/>
+          </vector>
+          END_OF_FILE
+          cat > app/src/main/res/drawable/eye_open.xml <<'END_OF_FILE'
+          <!-- [V3.4.4｜2026-12-26 09:42:31] 密碼欄的眼睛圖示 -->
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp" android:height="24dp"
+              android:viewportWidth="24" android:viewportHeight="24">
+            <path android:strokeColor="#666666" android:strokeWidth="2" android:strokeLineCap="round"
+                android:strokeLineJoin="round" android:fillColor="#00000000" android:pathData="M1.5,12Q12,1 22.5,12Q12,23 1.5,12Z"/>
+            <path android:fillColor="#666666" android:pathData="M12,9a3,3 0 1,0 0,6a3,3 0 1,0 0,-6"/>
+          </vector>
           END_OF_FILE
           cat > app/src/main/res/values/colors.xml <<'END_OF_FILE'
           <resources><color name="icon_bg">#16A34A</color></resources>
