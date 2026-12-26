@@ -12,6 +12,7 @@
 #   12. 觸控螢幕和觸控板可以兩指縮放網頁
 #   13. 分頁列降低，細白線分開、微圓角，使用中分頁改細橘框
 #   14. 分頁第二列 26–50 和第一列對齊
+#   15. 長按 10 秒就出現「修改密碼」（原 30 秒）
 # [V3.4.1｜2026-12-26]
 #   1. 長按 30 秒才出現「修改密碼」
 #   2. 開發者資訊的文字改為不能長按選取複製
@@ -369,7 +370,8 @@ jobs:
                 + '<button style="margin-top:8px;font-size:12px;padding:2px 18px" onclick="window.close()">確認</button>'
                 + '<button id="chg" hidden style="margin:8px 0 0 6px;font-size:12px" onclick="location.href=\'https://changepw.invalid/\'">修改密碼</button>'
                 + '<script>let t;const d=document.getElementById("dev"),stop=()=>clearTimeout(t);'
-                + 'd.onmousedown=e=>{if(e.button===0)t=setTimeout(()=>{document.getElementById("chg").hidden=false},30000)};'
+                // [V3.4.4｜2026-12-26 12:08:35] 長按時間由 30 秒改為 10 秒，才出現「修改密碼」
+                + 'd.onmousedown=e=>{if(e.button===0)t=setTimeout(()=>{document.getElementById("chg").hidden=false},10000)};'
                 + 'd.onmouseup=d.onmouseleave=stop</script>'
                 + '</body>';
               const w = new BrowserWindow({
