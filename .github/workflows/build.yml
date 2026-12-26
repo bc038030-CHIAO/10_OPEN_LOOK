@@ -41,6 +41,7 @@
 #   39. 搜尋、複製選單改為圓角細框
 #   40. ★ 選單、標題選單、對話框統一改為圓角細框
 #   41. 長按 10 秒就出現「修改密碼」（原 30 秒）
+#   42. 桌面圖示改為綠色視窗樣式
 # [V3.4.1｜2026-12-26]
 #   1. 長按 30 秒才出現「修改密碼」
 #   2. 開發者資訊的文字改為不能長按選取複製
@@ -2151,15 +2152,13 @@ jobs:
           <resources><color name="icon_bg">#16A34A</color></resources>
           END_OF_FILE
           cat > app/src/main/res/drawable/ic_fg.xml <<'END_OF_FILE'
-          <!-- [V3.4.4｜2026-12-26 08:30:54] 桌面圖示改為資料夾視圖 -->
+          <!-- [V3.4.4｜2026-12-26 12:19:15] 桌面圖示改為綠底視窗格（上方圓點、右下黃格） -->
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
               android:width="108dp" android:height="108dp"
               android:viewportWidth="108" android:viewportHeight="108">
-            <path android:fillColor="#FFC107" android:pathData="M29,36a3,3 0 0,1 3,-3h15l6,7h23a3,3 0 0,1 3,3v29a3,3 0 0,1 -3,3h-44a3,3 0 0,1 -3,-3z"/>
-            <path android:fillColor="#FFFFFF" android:pathData="M39,46h13v10h-13z"/>
-            <path android:fillColor="#FFFFFF" android:pathData="M56,46h13v10h-13z"/>
-            <path android:fillColor="#FFFFFF" android:pathData="M39,60h13v10h-13z"/>
-            <path android:fillColor="#FFFFFF" android:pathData="M56,60h13v10h-13z"/>
+            <path android:fillColor="#FFFFFF" android:pathData="M30.8,32a2.2,2.2 0 1,0 4.4,0a2.2,2.2 0 1,0 -4.4,0zM36.8,32a2.2,2.2 0 1,0 4.4,0a2.2,2.2 0 1,0 -4.4,0zM42.8,32a2.2,2.2 0 1,0 4.4,0a2.2,2.2 0 1,0 -4.4,0zM48.8,32a2.2,2.2 0 1,0 4.4,0a2.2,2.2 0 1,0 -4.4,0zM54.8,32a2.2,2.2 0 1,0 4.4,0a2.2,2.2 0 1,0 -4.4,0zM60.8,32a2.2,2.2 0 1,0 4.4,0a2.2,2.2 0 1,0 -4.4,0zM66.8,32a2.2,2.2 0 1,0 4.4,0a2.2,2.2 0 1,0 -4.4,0zM72.8,32a2.2,2.2 0 1,0 4.4,0a2.2,2.2 0 1,0 -4.4,0z"/>
+            <path android:fillColor="#FFFFFF" android:pathData="M35,40h17.5v17.5h-17.5zM55.5,40h17.5v17.5h-17.5zM35,60.5h17.5v17.5h-17.5z"/>
+            <path android:fillColor="#FFC107" android:pathData="M55.5,60.5h17.5v17.5h-17.5z"/>
           </vector>
           END_OF_FILE
           cat > app/src/main/res/drawable/ic.xml <<'END_OF_FILE'
