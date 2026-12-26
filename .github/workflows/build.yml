@@ -25,6 +25,9 @@
 #   23. ★ 下拉選單去掉多餘空白
 #   24. 開發者資訊和標題長按選單去掉多餘空白
 #   25. 網頁可以用兩指縮放
+#   26. 選取文字的選單改為小字、少白邊，項目一次全部顯示
+#   27. 下拉選單和選取選單的寬度貼著文字
+#   28. 對話框改為小字、少白邊
 # [V3.4.1｜2026-12-26]
 #   1. 長按 30 秒才出現「修改密碼」
 #   2. 開發者資訊的文字改為不能長按選取複製
@@ -691,7 +694,7 @@ jobs:
               void askSetHome() {
                   final String link = views.get(current).getUrl(), title = views.get(current).getTitle();
                   if (link == null || !link.startsWith("http")) return;
-                  new android.app.AlertDialog.Builder(this)
+                  new SmallDialog(this)
                           .setTitle("是否設為首頁？")
                           .setMessage(link)
                           .setPositiveButton("確定", (d, w) -> makeDefault(title, link))
@@ -735,14 +738,14 @@ jobs:
                   row.setSingleLine();
                   row.setEllipsize(android.text.TextUtils.TruncateAt.END);
                   row.setMaxWidth((int) (260 * d));
-                  row.setPadding((int) (8 * d), (int) (5 * d), (int) (8 * d), (int) (5 * d));
+                  row.setPadding((int) (4 * d), (int) (5 * d), (int) (4 * d), (int) (5 * d)); // [V3.4.4｜2026-12-26 10:47:29] 寬度貼著文字
                   row.setOnClickListener(v -> { menu.dismiss(); run.run(); });
                   rows.addView(row, new LinearLayout.LayoutParams(-1, -2));
               }
 
               // [V3.4.4｜2026-12-26 09:15:53] 清除搜尋紀錄：搜尋畫面用的是獨立的預設資料區，清掉不會登出各分頁
               void askClearSearch() {
-                  new android.app.AlertDialog.Builder(this)
+                  new SmallDialog(this)
                           .setTitle("清除搜尋紀錄？")
                           .setMessage("清除搜尋畫面的紀錄和暫存，以及分頁的上一頁紀錄。各分頁的登入不受影響。")
                           .setPositiveButton("清除", (d, w) -> {
@@ -764,6 +767,42 @@ jobs:
                           .show();
               }
 
+              // [V3.4.4｜2026-12-26 10:51:17] 所有對話框：小字、少白邊
+              class SmallDialog extends android.app.AlertDialog.Builder {
+                  SmallDialog(android.content.Context c) { super(c); }
+
+                  @Override public android.app.AlertDialog create() {
+                      android.app.AlertDialog dialog = super.create();
+                      dialog.setOnShowListener(d -> shrink(dialog.getWindow().getDecorView()));
+                      return dialog;
+                  }
+              }
+
+              void shrink(View v) {
+                  float d = getResources().getDisplayMetrics().density;
+                  if (v instanceof TextView) {
+                      TextView text = (TextView) v;
+                      float small = 12 * getResources().getDisplayMetrics().scaledDensity;
+                      if (text.getTextSize() > small) text.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, small);
+                      text.setMinHeight(0);
+                      text.setMinimumHeight(0);
+                  }
+                  if (!(v instanceof EditText)) { // 輸入框保留右側放眼睛圖示的位置
+                      int side = (int) (8 * d), edge = (int) (4 * d);
+                      v.setPadding(Math.min(v.getPaddingLeft(), side), Math.min(v.getPaddingTop(), edge),
+                              Math.min(v.getPaddingRight(), side), Math.min(v.getPaddingBottom(), edge));
+                      v.setMinimumHeight(0);
+                  }
+                  if (v instanceof android.view.ViewGroup) {
+                      android.view.ViewGroup group = (android.view.ViewGroup) v;
+                      for (int i = 0; i < group.getChildCount(); i++) shrink(group.getChildAt(i));
+                      if (v instanceof ListView) group.setOnHierarchyChangeListener(new android.view.ViewGroup.OnHierarchyChangeListener() {
+                          @Override public void onChildViewAdded(View parent, View child) { shrink(child); }
+                          @Override public void onChildViewRemoved(View parent, View child) { }
+                      }); // 清單捲動時新出現的項目也縮小
+                  }
+              }
+
               // [V3.4.4｜2026-12-26 10:28:43] 書籤文字縮成原來的 75%
               CharSequence small(CharSequence text) {
                   android.text.SpannableString s = new android.text.SpannableString(text);
@@ -779,7 +818,7 @@ jobs:
                       org.json.JSONObject o = list.optJSONObject(i);
                       names[i] = small((homes && i == 0 ? "（預設）" : "") + o.optString("title") + "\n" + o.optString("url")); // [V3.4.4｜2026-12-26 10:28:43]
                   }
-                  android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                  android.app.AlertDialog dialog = new SmallDialog(this)
                           .setTitle(homes ? "🏠 首頁（長按管理）" : "📁 書籤（長按刪除）")
                           .setItems(names, (d, i) -> views.get(current).loadUrl(list.optJSONObject(i).optString("url")))
                           .setPositiveButton("加入目前網頁", (d, w) ->
@@ -797,7 +836,7 @@ jobs:
                           return true;
                       }
                       org.json.JSONObject o = list.optJSONObject(i);
-                      new android.app.AlertDialog.Builder(this)
+                      new SmallDialog(this)
                               .setTitle(o.optString("title"))
                               .setItems(new String[]{"設為預設", "刪除"}, (d, which) -> {
                                   if (which == 0) makeDefault(o.optString("title"), o.optString("url"));
@@ -833,7 +872,7 @@ jobs:
                   link.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
                   fields.addView(name);
                   fields.addView(link);
-                  new android.app.AlertDialog.Builder(this)
+                  new SmallDialog(this)
                           .setTitle(key.equals("homes") ? "新增首頁" : "新增書籤")
                           .setView(fields)
                           .setPositiveButton("新增", (d, w) -> {
@@ -851,32 +890,102 @@ jobs:
               class SelectWebView extends WebView {
                   SelectWebView(android.content.Context c) { super(c); }
 
+                  // [V3.4.4｜2026-12-26 10:45:49] 系統選單的字體和白邊無法調整，改用自己的小選單（全部一次顯示，不收在 ⋮ 裡）
+                  PopupWindow bubble;
+                  final android.graphics.Rect selected = new android.graphics.Rect();
+
                   @Override public android.view.ActionMode startActionMode(android.view.ActionMode.Callback cb, int type) {
+                      if (type != android.view.ActionMode.TYPE_FLOATING) return super.startActionMode(cb, type);
+                      final java.util.ArrayList<android.view.MenuItem> items = new java.util.ArrayList<>();
                       return super.startActionMode(new android.view.ActionMode.Callback2() {
                           @Override public boolean onCreateActionMode(android.view.ActionMode m, android.view.Menu menu) {
                               return cb.onCreateActionMode(m, menu);
                           }
                           @Override public boolean onPrepareActionMode(android.view.ActionMode m, android.view.Menu menu) {
-                              boolean changed = cb.onPrepareActionMode(m, menu);
-                              if (menu.findItem(0x5A51) != null) return changed;
-                              menu.add(android.view.Menu.NONE, 0x5A51, android.view.Menu.NONE, "搜尋")
-                                      .setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS);
+                              cb.onPrepareActionMode(m, menu);
+                              if (menu.findItem(0x5A51) == null) menu.add(android.view.Menu.NONE, 0x5A51, android.view.Menu.NONE, "搜尋");
+                              items.clear();
+                              items.add(menu.findItem(0x5A51));
+                              for (int i = 0; i < menu.size(); i++) {
+                                  android.view.MenuItem item = menu.getItem(i);
+                                  if (item.getItemId() != 0x5A51 && item.getTitle() != null && item.getTitle().length() > 0) items.add(item);
+                                  item.setVisible(false); // 不顯示系統的大選單
+                              }
+                              post(() -> showBubble(m, cb, items));
                               return true;
                           }
                           @Override public boolean onActionItemClicked(android.view.ActionMode m, android.view.MenuItem item) {
-                              if (item.getItemId() != 0x5A51) return cb.onActionItemClicked(m, item);
-                              searchSelection(m);
-                              return true;
+                              return cb.onActionItemClicked(m, item);
                           }
                           @Override public void onDestroyActionMode(android.view.ActionMode m) {
+                              items.clear();
+                              hideBubble();
                               cb.onDestroyActionMode(m);
                           }
                           @Override public void onGetContentRect(android.view.ActionMode m, android.view.View v, android.graphics.Rect r) {
                               if (cb instanceof android.view.ActionMode.Callback2)
                                   ((android.view.ActionMode.Callback2) cb).onGetContentRect(m, v, r);
                               else super.onGetContentRect(m, v, r);
+                              selected.set(r);
+                              post(() -> showBubble(m, cb, items));
                           }
                       }, type);
+                  }
+
+                  void showBubble(android.view.ActionMode m, android.view.ActionMode.Callback cb, java.util.ArrayList<android.view.MenuItem> items) {
+                      hideBubble();
+                      if (items.isEmpty() || getWindowToken() == null) return;
+                      float d = getResources().getDisplayMetrics().density;
+                      int limit = getWidth() - (int) (16 * d);
+                      LinearLayout all = new LinearLayout(getContext()), line = null;
+                      all.setOrientation(LinearLayout.VERTICAL);
+                      int used = 0;
+                      for (android.view.MenuItem item : items) {
+                          TextView cell = new TextView(getContext());
+                          cell.setText(item.getTitle());
+                          cell.setTextSize(12);
+                          cell.setTextColor(0xFF000000);
+                          cell.setPadding((int) (4 * d), (int) (5 * d), (int) (4 * d), (int) (5 * d)); // [V3.4.4｜2026-12-26 10:47:29] 寬度貼著文字
+                          cell.setOnClickListener(v -> {
+                              hideBubble();
+                              if (item.getItemId() == 0x5A51) searchSelection(m);
+                              else cb.onActionItemClicked(m, item);
+                          });
+                          cell.measure(0, 0);
+                          if (line == null || used + cell.getMeasuredWidth() > limit) {
+                              line = new LinearLayout(getContext());
+                              all.addView(line);
+                              used = 0;
+                          }
+                          line.addView(cell);
+                          used += cell.getMeasuredWidth();
+                      }
+                      all.measure(0, 0);
+                      int[] at = new int[2];
+                      getLocationInWindow(at);
+                      int w = all.getMeasuredWidth(), h = all.getMeasuredHeight(), gap = (int) (8 * d);
+                      int x = at[0] + Math.max(0, Math.min(selected.centerX() - w / 2, getWidth() - w));
+                      int y = selected.top - h - gap; // 放在選取文字上方，放不下改放下方
+                      if (y < 0) y = Math.min(selected.bottom + 3 * gap, getHeight() - h);
+                      bubble = new PopupWindow(all, -2, -2, false); // 不搶焦點，選取範圍和鍵盤保持不變
+                      bubble.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xFFFFFFFF));
+                      bubble.setElevation(8 * d);
+                      bubble.showAtLocation(this, android.view.Gravity.NO_GRAVITY, x, at[1] + Math.max(0, y));
+                  }
+
+                  void hideBubble() {
+                      if (bubble != null) bubble.dismiss();
+                      bubble = null;
+                  }
+
+                  @Override protected void onDetachedFromWindow() {
+                      hideBubble();
+                      super.onDetachedFromWindow();
+                  }
+
+                  @Override protected void onVisibilityChanged(View v, int visibility) {
+                      super.onVisibilityChanged(v, visibility);
+                      if (visibility != View.VISIBLE) hideBubble(); // 切換分頁時收起
                   }
 
                   void searchSelection(android.view.ActionMode m) {
@@ -1076,7 +1185,7 @@ jobs:
                   line.addView(first, new FrameLayout.LayoutParams(-1, -2));
                   line.addView(eye, new FrameLayout.LayoutParams(size, size, android.view.Gravity.END | android.view.Gravity.CENTER_VERTICAL));
                   fields.addView(line, 0);
-                  android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                  android.app.AlertDialog dialog = new SmallDialog(this)
                           .setTitle(title)
                           .setView(fields)
                           .setCancelable(false)
@@ -1104,7 +1213,7 @@ jobs:
                   fields.addView(old);
                   fields.addView(first);
                   fields.addView(second);
-                  android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                  android.app.AlertDialog dialog = new SmallDialog(this)
                           .setTitle("修改密碼")
                           .setView(fields)
                           .setPositiveButton("確定", null)
@@ -1445,7 +1554,7 @@ jobs:
 
               void askOpen(String name, android.net.Uri file, String mime) {
                   if (isFinishing()) return;
-                  new android.app.AlertDialog.Builder(this)
+                  new SmallDialog(this)
                           .setTitle("下載完成")
                           .setMessage(name + "\n\n位置：「下載」資料夾")
                           .setPositiveButton("開啟檔案", (d, w) -> openFile(name, file, mime))
@@ -1555,7 +1664,7 @@ jobs:
               java.util.function.Consumer<String> replaceSave;
 
               void askPickOld(String name, java.util.function.Consumer<String> save) {
-                  new android.app.AlertDialog.Builder(this)
+                  new SmallDialog(this)
                           .setTitle("需要授權才能覆蓋")
                           .setMessage("請在下一個畫面點選「下載」資料夾裡的舊檔案：\n\n" + name)
                           .setPositiveButton("選舊檔案", (d, w) -> {
@@ -1604,7 +1713,7 @@ jobs:
 
               @android.annotation.TargetApi(30)
               void askAllFiles(String name, java.util.function.Consumer<String> save) {
-                  new android.app.AlertDialog.Builder(this)
+                  new SmallDialog(this)
                           .setTitle("需要授權一次")
                           .setMessage("請在下一個畫面開啟「允許存取所有檔案」，再按返回。以後覆蓋不會再詢問授權。")
                           .setPositiveButton("去開啟", (d, w) -> {
@@ -1638,7 +1747,7 @@ jobs:
 
               void askOverwrite(String name, java.util.function.Consumer<String> save) {
                   if (!nameTaken(name)) { save.accept(name); return; }
-                  new android.app.AlertDialog.Builder(this)
+                  new SmallDialog(this)
                           .setTitle("已有同名檔案")
                           .setMessage(name + "\n\n要覆蓋舊檔案嗎？")
                           .setPositiveButton("覆蓋", (d, w) -> {
@@ -1749,7 +1858,7 @@ jobs:
               void askPcPassword(android.net.Uri source) {
                   EditText pw = new EditText(this);
                   pw.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-                  new android.app.AlertDialog.Builder(this)
+                  new SmallDialog(this)
                           .setTitle("輸入電腦版打包時的密碼")
                           .setView(pw)
                           .setPositiveButton("匯入", (d, w) -> importPc(source, pw.getText().toString()))
@@ -1867,7 +1976,7 @@ jobs:
 
               // 還原會覆蓋目前的登入狀態，先跟使用者確認
               void confirmImport(android.net.Uri source) {
-                  new android.app.AlertDialog.Builder(this)
+                  new SmallDialog(this)
                           .setTitle("還原帳號登入")
                           .setMessage("還原後會覆蓋目前所有分頁的登入狀態，並且需要重新啟動 App 才會生效，確定要繼續嗎？")
                           .setPositiveButton("繼續還原", (d, w) -> openBackup(source))
