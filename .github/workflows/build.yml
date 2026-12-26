@@ -1,3 +1,16 @@
+# 【註解規則】修改後請在檔案開頭加註解：[版號｜日期]，同版本同日期寫同一段，用 1、2、3 編號，舊註解保留；修改的程式上方也標記版號和日期。
+# [V3.4.4｜2026-12-26]
+#   1. 隱藏選取文字的綠色水滴
+#   2. 「搜尋」併入複製選單、字體大小一致，移除灰色搜尋按鈕
+#   3. 桌面圖示改為資料夾視圖
+#   4. 版號從 V3.4.4 起自動累加
+# [V3.4.1｜2026-12-26]
+#   1. 長按 30 秒才出現「修改密碼」
+#   2. 開發者資訊的文字改為不能長按選取複製
+# [V3.4.0｜2026-12-26]
+#   1. 選取文字後，右側出現「搜尋」按鈕
+#   2. 下載遇到同名檔案，可選覆蓋、保留兩個或取消
+#   3. 手機版和電腦版版號一致（尚無修改密碼功能）
 name: build-apk
 on:
   workflow_dispatch:
@@ -21,10 +34,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # 第 1 次打包 = V3.3.0，之後是 3.3.1、3.3.2…（數這個時間之後打包了幾次）
-          N=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?created=%3E%3D2026-12-24T07:37:09Z&per_page=1" --jq .total_count)
-          if [ "$N" -lt 1 ]; then N=1; fi
-          echo "VER=3.3.$((N - 1))" >> "$GITHUB_ENV"
+          # [V3.4.4｜2026-12-26] 從這次起：第 1 次打包 = V3.4.4，之後是 3.4.5、3.4.6…（手機版和電腦版取打包次數較多的那個，版號才會一致）
+          N=1
+          for w in build.yml pc.yml; do
+            C=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$w/runs?created=%3E%3D2026-12-26T00:00:33Z&per_page=1" --jq .total_count)
+            if [ "$C" -gt "$N" ]; then N=$C; fi
+          done
+          echo "VER=3.4.$((N + 3))" >> "$GITHUB_ENV"
           # CODE 是手機判斷新舊用的內部編號，只能越來越大
           CODE=$(( 200 + GITHUB_RUN_NUMBER ))
           echo "CODE=$CODE" >> "$GITHUB_ENV"
@@ -76,6 +92,7 @@ jobs:
             <uses-permission android:name="android.permission.INTERNET"/>
             <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
             <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
+            <!-- [V3.4.4｜2026-12-26] 套用自訂樣式，隱藏選取水滴 -->
             <application android:icon="@drawable/ic" android:label="治喬視窗" android:theme="@style/AppTheme">
               <activity android:name=".MainActivity" android:exported="true"
                   android:configChanges="orientation|screenSize|keyboardHidden">
@@ -452,55 +469,7 @@ jobs:
                   lockApp(root);
               }
 
-                  // 選取文字時：把「搜尋」放進 複製／全選 那一排選單，文字大小和其他項目相同
-              class SelectWebView extends WebView {
-                  SelectWebView(android.content.Context c) { super(c); }
-
-                  @Override public android.view.ActionMode startActionMode(android.view.ActionMode.Callback cb, int type) {
-                      return super.startActionMode(new android.view.ActionMode.Callback2() {
-                          @Override public boolean onCreateActionMode(android.view.ActionMode m, android.view.Menu menu) {
-                              return cb.onCreateActionMode(m, menu);
-                          }
-                          @Override public boolean onPrepareActionMode(android.view.ActionMode m, android.view.Menu menu) {
-                              boolean changed = cb.onPrepareActionMode(m, menu);
-                              if (menu.findItem(0x5A51) != null) return changed;
-                              menu.add(android.view.Menu.NONE, 0x5A51, android.view.Menu.NONE, "搜尋")
-                                      .setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS);
-                              return true;
-                          }
-                          @Override public boolean onActionItemClicked(android.view.ActionMode m, android.view.MenuItem item) {
-                              if (item.getItemId() != 0x5A51) return cb.onActionItemClicked(m, item);
-                              searchSelection(m);
-                              return true;
-                          }
-                          @Override public void onDestroyActionMode(android.view.ActionMode m) {
-                              cb.onDestroyActionMode(m);
-                          }
-                          @Override public void onGetContentRect(android.view.ActionMode m, android.view.View v, android.graphics.Rect r) {
-                              if (cb instanceof android.view.ActionMode.Callback2)
-                                  ((android.view.ActionMode.Callback2) cb).onGetContentRect(m, v, r);
-                              else super.onGetContentRect(m, v, r);
-                          }
-                      }, type);
-                  }
-
-                  void searchSelection(android.view.ActionMode m) {
-                      evaluateJavascript("(function(){var e=document.activeElement;"
-                              + "if(e&&typeof e.selectionStart=='number'&&e.selectionEnd>e.selectionStart)"
-                              + "return e.value.substring(e.selectionStart,e.selectionEnd);"
-                              + "return String(window.getSelection());})()", value -> {
-                          m.finish();
-                          try {
-                              String q = String.valueOf(new org.json.JSONTokener(value).nextValue()).trim();
-                              if (q.length() > 0) loadUrl("https://www.google.com/search?q=" + android.net.Uri.encode(q));
-                          } catch (Exception ex) {
-                              Toast.makeText(getContext(), "搜尋失敗", Toast.LENGTH_SHORT).show();
-                          }
-                      });
-                  }
-              }
-
-          void show(int i) {
+              void show(int i) {
                   translateRun++;
                   if (panel != null) panel.setVisibility(View.GONE);
                   current = i;
@@ -512,7 +481,7 @@ jobs:
                           box.removeView(dead);
                           dead.destroy();
                       }
-                      w = new SelectWebView(this);
+                      w = new SelectWebView(this); // [V3.4.4｜2026-12-26]
                       // 必須在其他操作前指定設定檔，每個帳號的 Cookie 與儲存資料獨立
                       WebViewCompat.setProfile(w, "account-" + i);
                       WebSettings s = w.getSettings();
@@ -630,6 +599,72 @@ jobs:
                   Toast.makeText(this, "已加入書籤", Toast.LENGTH_SHORT).show();
               }
 
+              // [V3.4.4｜2026-12-26]「搜尋」併入 複製／全選 選單，字體大小一致；移除右側灰色搜尋按鈕
+              class SelectWebView extends WebView {
+                  SelectWebView(android.content.Context c) { super(c); }
+
+                  @Override public android.view.ActionMode startActionMode(android.view.ActionMode.Callback cb, int type) {
+                      return super.startActionMode(new android.view.ActionMode.Callback2() {
+                          @Override public boolean onCreateActionMode(android.view.ActionMode m, android.view.Menu menu) {
+                              return cb.onCreateActionMode(m, menu);
+                          }
+                          @Override public boolean onPrepareActionMode(android.view.ActionMode m, android.view.Menu menu) {
+                              boolean changed = cb.onPrepareActionMode(m, menu);
+                              if (menu.findItem(0x5A51) != null) return changed;
+                              menu.add(android.view.Menu.NONE, 0x5A51, android.view.Menu.NONE, "搜尋")
+                                      .setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS);
+                              return true;
+                          }
+                          @Override public boolean onActionItemClicked(android.view.ActionMode m, android.view.MenuItem item) {
+                              if (item.getItemId() != 0x5A51) return cb.onActionItemClicked(m, item);
+                              searchSelection(m);
+                              return true;
+                          }
+                          @Override public void onDestroyActionMode(android.view.ActionMode m) {
+                              cb.onDestroyActionMode(m);
+                          }
+                          @Override public void onGetContentRect(android.view.ActionMode m, android.view.View v, android.graphics.Rect r) {
+                              if (cb instanceof android.view.ActionMode.Callback2)
+                                  ((android.view.ActionMode.Callback2) cb).onGetContentRect(m, v, r);
+                              else super.onGetContentRect(m, v, r);
+                          }
+                      }, type);
+                  }
+
+                  void searchSelection(android.view.ActionMode m) {
+                      evaluateJavascript("(function(){var e=document.activeElement,s=String(window.getSelection());"
+                              + "if(!s&&e&&typeof e.selectionStart==='number'&&e.type!=='password')s=e.value.substring(e.selectionStart,e.selectionEnd);return s;})()", value -> {
+                          m.finish();
+                          String text = "";
+                          try { text = new org.json.JSONArray("[" + value + "]").getString(0).trim(); } catch (Exception e) { }
+                          if (!text.isEmpty()) showSearch(text.length() > 1000 ? text.substring(0, 1000) : text);
+                      });
+                  }
+              }
+              void showSearch(String text) {
+                  final android.app.Dialog dialog = new android.app.Dialog(this, android.R.style.Theme_DeviceDefault_Light_NoActionBar);
+                  LinearLayout layout = new LinearLayout(this);
+                  layout.setOrientation(LinearLayout.VERTICAL);
+                  layout.setFitsSystemWindows(true);
+                  Button close = new Button(this);
+                  close.setText("關閉搜尋");
+                  close.setOnClickListener(v -> dialog.dismiss());
+                  final WebView result = new WebView(this);
+                  result.getSettings().setJavaScriptEnabled(true);
+                  result.getSettings().setDomStorageEnabled(true);
+                  result.setWebViewClient(new WebViewClient());
+                  layout.addView(close, new LinearLayout.LayoutParams(-1, -2));
+                  layout.addView(result, new LinearLayout.LayoutParams(-1, 0, 1));
+                  dialog.setContentView(layout);
+                  dialog.setOnKeyListener((d, key, event) -> {
+                      if (key != android.view.KeyEvent.KEYCODE_BACK || !result.canGoBack()) return false;
+                      if (event.getAction() == android.view.KeyEvent.ACTION_UP) result.goBack();
+                      return true;
+                  });
+                  dialog.setOnDismissListener(d -> { layout.removeView(result); result.destroy(); });
+                  result.loadUrl("https://www.google.com/search?q=" + android.net.Uri.encode(text));
+                  dialog.show();
+              }
               // ── 自動翻譯：直接把網頁上的外文換成中文，不離開原網頁，登入狀態不受影響 ──
               void toggleAutoTranslate() {
                   autoTranslate = !autoTranslate;
@@ -783,6 +818,48 @@ jobs:
                   });
               }
 
+              // [V3.4.1｜2026-12-26] 長按 30 秒才出現「修改密碼」
+              void changePassword() {
+                  final String saved = prefs.getString("lock", null);
+                  if (saved == null) return;
+                  LinearLayout fields = new LinearLayout(this);
+                  fields.setOrientation(LinearLayout.VERTICAL);
+                  EditText old = passwordField("舊密碼"), first = passwordField("新密碼（至少 6 個字）"), second = passwordField("再輸入一次新密碼");
+                  fields.addView(old);
+                  fields.addView(first);
+                  fields.addView(second);
+                  android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                          .setTitle("修改密碼")
+                          .setView(fields)
+                          .setPositiveButton("確定", null)
+                          .setNegativeButton("取消", null)
+                          .create();
+                  dialog.show();
+                  dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                      String pw = first.getText().toString();
+                      try {
+                          String[] part = saved.split(":");
+                          byte[] salt = android.util.Base64.decode(part[0], android.util.Base64.NO_WRAP);
+                          String hash = android.util.Base64.encodeToString(
+                                  PcSeed.scrypt(old.getText().toString().getBytes("UTF-8"), salt, 16384, 8, 32), android.util.Base64.NO_WRAP);
+                          if (!hash.equals(part[1])) {
+                              Toast.makeText(this, "舊密碼錯誤", Toast.LENGTH_SHORT).show();
+                          } else if (pw.length() < 6 || !pw.equals(second.getText().toString())) {
+                              Toast.makeText(this, "密碼至少 6 個字，兩次要一樣", Toast.LENGTH_SHORT).show();
+                          } else {
+                              byte[] fresh = randomBytes(16);
+                              String next = android.util.Base64.encodeToString(
+                                      PcSeed.scrypt(pw.getBytes("UTF-8"), fresh, 16384, 8, 32), android.util.Base64.NO_WRAP);
+                              prefs.edit().putString("lock", android.util.Base64.encodeToString(fresh, android.util.Base64.NO_WRAP) + ":" + next).apply();
+                              appPassword = pw;
+                              dialog.dismiss();
+                              Toast.makeText(this, "密碼已修改", Toast.LENGTH_LONG).show();
+                          }
+                      } catch (Exception e) {
+                          Toast.makeText(this, "無法修改密碼：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                      }
+                  });
+              }
               // 第一次先建立程式密碼，之後用指紋；指紋不能用時改輸入密碼
               void lockApp(View screen) {
                   screen.setVisibility(View.INVISIBLE);
@@ -926,7 +1003,7 @@ jobs:
                   TextView info = new TextView(this);
                   info.setTextSize(16);
                   info.setLineSpacing(0, 1.5f);
-                  info.setTextIsSelectable(true); // 可以長按複製
+                  info.setTextIsSelectable(false);
                   info.setText("開發者資訊\n\n"
                           + "名稱：治喬視窗\n"
                           + "版本：V" + version + "\n"
@@ -937,6 +1014,20 @@ jobs:
                   close.setOnClickListener(v -> dialog.dismiss());
                   page.addView(info, new LinearLayout.LayoutParams(-1, -2));
                   page.addView(close, new LinearLayout.LayoutParams(-1, -2));
+                  // [V3.4.1｜2026-12-26] 長按 30 秒才出現「修改密碼」
+                  // 在開發者資訊上長按 30 秒，才出現「修改密碼」
+                  Button change = new Button(this);
+                  change.setText("修改密碼");
+                  change.setVisibility(View.GONE);
+                  change.setOnClickListener(v -> { dialog.dismiss(); changePassword(); });
+                  page.addView(change, 1, new LinearLayout.LayoutParams(-1, -2));
+                  final Runnable reveal = () -> change.setVisibility(View.VISIBLE);
+                  info.setOnTouchListener((v, event) -> {
+                      int action = event.getActionMasked();
+                      if (action == android.view.MotionEvent.ACTION_DOWN) v.postDelayed(reveal, 30000);
+                      else if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) v.removeCallbacks(reveal);
+                      return true;
+                  });
                   dialog.setContentView(page);
                   dialog.show();
               }
@@ -989,18 +1080,24 @@ jobs:
                               java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)filename\\*=UTF-8''([^;]+)")
                                       .matcher(disposition == null ? "" : disposition);
                               if (m.find()) name = safeName(android.net.Uri.decode(m.group(1).trim()));
-                              android.app.DownloadManager.Request r = new android.app.DownloadManager.Request(android.net.Uri.parse(link));
-                              // 用這個分頁自己的 Cookie，需要登入的檔案才抓得到
-                              String cookie = WebViewCompat.getProfile(w).getCookieManager().getCookie(link);
-                              if (cookie != null) r.addRequestHeader("Cookie", cookie);
-                              r.addRequestHeader("User-Agent", agent);
-                              r.setMimeType(mime);
-                              r.setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                              r.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, name);
-                              watchDownloads();
-                              long id = ((android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
-                              pendingDownloads.put(id, name);
-                              Toast.makeText(this, "開始下載：" + name, Toast.LENGTH_SHORT).show();
+                              askOverwrite(name, fileName -> {
+                                  try {
+                                      android.app.DownloadManager.Request r = new android.app.DownloadManager.Request(android.net.Uri.parse(link));
+                                      // 用這個分頁自己的 Cookie，需要登入的檔案才抓得到
+                                      String cookie = WebViewCompat.getProfile(w).getCookieManager().getCookie(link);
+                                      if (cookie != null) r.addRequestHeader("Cookie", cookie);
+                                      r.addRequestHeader("User-Agent", agent);
+                                      r.setMimeType(mime);
+                                      r.setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                                      r.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, fileName);
+                                      watchDownloads();
+                                      long id = ((android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+                                      pendingDownloads.put(id, fileName);
+                                      Toast.makeText(this, "開始下載：" + fileName, Toast.LENGTH_SHORT).show();
+                                  } catch (Exception e) {
+                                      Toast.makeText(this, "下載失敗：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                                  }
+                              });
                           } catch (Exception e) {
                               Toast.makeText(this, "下載失敗：" + e.getMessage(), Toast.LENGTH_LONG).show();
                           }
@@ -1096,6 +1193,62 @@ jobs:
                   return name.replaceAll("[\\\\/:*?\"<>|\\x00-\\x1f]", "_");
               }
 
+              // ── 下載時遇到同名檔案：詢問覆蓋、保留兩個或取消 ──
+              android.net.Uri[] sameName(String name) {
+                  java.util.ArrayList<android.net.Uri> found = new java.util.ArrayList<>();
+                  if (android.os.Build.VERSION.SDK_INT >= 29) {
+                      android.net.Uri all = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+                      try (android.database.Cursor c = getContentResolver().query(all, new String[]{"_id"},
+                              "_display_name=? AND relative_path=?", new String[]{name, "Download/"}, null)) {
+                          while (c != null && c.moveToNext()) found.add(android.content.ContentUris.withAppendedId(all, c.getLong(0)));
+                      } catch (Exception e) { }
+                  }
+                  return found.toArray(new android.net.Uri[0]);
+              }
+
+              File downloadFile(String name) {
+                  return new File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), name);
+              }
+
+              boolean nameTaken(String name) {
+                  return downloadFile(name).exists() || sameName(name).length > 0;
+              }
+
+              String newName(String name) {
+                  int dot = name.lastIndexOf('.');
+                  String head = dot > 0 ? name.substring(0, dot) : name, tail = dot > 0 ? name.substring(dot) : "";
+                  for (int i = 1; i < 1000; i++) {
+                      String next = head + " (" + i + ")" + tail;
+                      if (!nameTaken(next)) return next;
+                  }
+                  return System.currentTimeMillis() + "-" + name;
+              }
+
+              boolean removeOld(String name) {
+                  try {
+                      for (android.net.Uri old : sameName(name)) getContentResolver().delete(old, null, null);
+                      File file = downloadFile(name);
+                      if (file.exists()) file.delete();
+                  } catch (Exception e) { return false; }
+                  return !nameTaken(name);
+              }
+
+              void askOverwrite(String name, java.util.function.Consumer<String> save) {
+                  if (!nameTaken(name)) { save.accept(name); return; }
+                  new android.app.AlertDialog.Builder(this)
+                          .setTitle("已有同名檔案")
+                          .setMessage(name + "\n\n要覆蓋舊檔案嗎？")
+                          .setPositiveButton("覆蓋", (d, w) -> {
+                              if (removeOld(name)) save.accept(name);
+                              else {
+                                  Toast.makeText(this, "舊檔案無法覆蓋，改用新名稱儲存", Toast.LENGTH_LONG).show();
+                                  save.accept(newName(name));
+                              }
+                          })
+                          .setNeutralButton("保留兩個", (d, w) -> save.accept(newName(name)))
+                          .setNegativeButton("取消", null)
+                          .show();
+              }
               void saveDataUrl(String dataUrl, String name) {
                   try {
                       int comma = dataUrl.indexOf(',');
@@ -1111,6 +1264,15 @@ jobs:
                           name = "下載-" + stamp + (ext == null ? "" : "." + ext);
                       }
                       name = safeName(name);
+                      final String type = mime;
+                      askOverwrite(name, fileName -> writeFile(fileName, type, bytes, stamp));
+                  } catch (Exception e) {
+                      Toast.makeText(this, "下載失敗：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                  }
+              }
+
+              void writeFile(String name, String mime, byte[] bytes, String stamp) {
+                  try {
                       android.net.Uri saved;
                       if (android.os.Build.VERSION.SDK_INT >= 29) {
                           android.content.ContentValues values = new android.content.ContentValues();
@@ -1380,14 +1542,15 @@ jobs:
           }
           END_OF_FILE
           mkdir -p app/src/main/res/values app/src/main/res/drawable
-          # 選取文字的兩顆水滴改成透明（仍可拖曳調整範圍）
           cat > app/src/main/res/drawable/no_handle.xml <<'END_OF_FILE'
+          <!-- [V3.4.4｜2026-12-26] 透明的選取把手（仍可拖曳調整範圍） -->
           <shape xmlns:android="http://schemas.android.com/apk/res/android">
             <size android:width="22dp" android:height="22dp"/>
             <solid android:color="#00000000"/>
           </shape>
           END_OF_FILE
           cat > app/src/main/res/values/styles.xml <<'END_OF_FILE'
+          <!-- [V3.4.4｜2026-12-26] 隱藏選取文字的綠色水滴 -->
           <resources>
             <style name="AppTheme" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
               <item name="android:textSelectHandle">@drawable/no_handle</item>
@@ -1400,21 +1563,15 @@ jobs:
           <resources><color name="icon_bg">#16A34A</color></resources>
           END_OF_FILE
           cat > app/src/main/res/drawable/ic_fg.xml <<'END_OF_FILE'
+          <!-- [V3.4.4｜2026-12-26] 桌面圖示改為資料夾視圖 -->
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
               android:width="108dp" android:height="108dp"
               android:viewportWidth="108" android:viewportHeight="108">
-            <path android:fillColor="#FFFFFF" android:pathData="M29.0,33a2.6,2.6 0 1,0 5.2,0a2.6,2.6 0 1,0 -5.2,0z"/>
-            <path android:fillColor="#FFFFFF" android:pathData="M35.4,33a2.6,2.6 0 1,0 5.2,0a2.6,2.6 0 1,0 -5.2,0z"/>
-            <path android:fillColor="#FFFFFF" android:pathData="M41.8,33a2.6,2.6 0 1,0 5.2,0a2.6,2.6 0 1,0 -5.2,0z"/>
-            <path android:fillColor="#FFFFFF" android:pathData="M48.2,33a2.6,2.6 0 1,0 5.2,0a2.6,2.6 0 1,0 -5.2,0z"/>
-            <path android:fillColor="#FFFFFF" android:pathData="M54.6,33a2.6,2.6 0 1,0 5.2,0a2.6,2.6 0 1,0 -5.2,0z"/>
-            <path android:fillColor="#FFFFFF" android:pathData="M61.0,33a2.6,2.6 0 1,0 5.2,0a2.6,2.6 0 1,0 -5.2,0z"/>
-            <path android:fillColor="#FFFFFF" android:pathData="M67.4,33a2.6,2.6 0 1,0 5.2,0a2.6,2.6 0 1,0 -5.2,0z"/>
-            <path android:fillColor="#FFFFFF" android:pathData="M73.8,33a2.6,2.6 0 1,0 5.2,0a2.6,2.6 0 1,0 -5.2,0z"/>
-            <path android:fillColor="#FFFFFF" android:pathData="M34.5,41h19v19h-19z"/>
-            <path android:fillColor="#FFFFFF" android:pathData="M55.5,41h19v19h-19z"/>
-            <path android:fillColor="#FFFFFF" android:pathData="M34.5,62h19v19h-19z"/>
-            <path android:fillColor="#FFC107" android:pathData="M55.5,62h19v19h-19z"/>
+            <path android:fillColor="#FFC107" android:pathData="M29,36a3,3 0 0,1 3,-3h15l6,7h23a3,3 0 0,1 3,3v29a3,3 0 0,1 -3,3h-44a3,3 0 0,1 -3,-3z"/>
+            <path android:fillColor="#FFFFFF" android:pathData="M39,46h13v10h-13z"/>
+            <path android:fillColor="#FFFFFF" android:pathData="M56,46h13v10h-13z"/>
+            <path android:fillColor="#FFFFFF" android:pathData="M39,60h13v10h-13z"/>
+            <path android:fillColor="#FFFFFF" android:pathData="M56,60h13v10h-13z"/>
           </vector>
           END_OF_FILE
           cat > app/src/main/res/drawable/ic.xml <<'END_OF_FILE'
