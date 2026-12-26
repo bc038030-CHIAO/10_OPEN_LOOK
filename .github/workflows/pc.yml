@@ -4,6 +4,12 @@
 #   2. 版號從 V3.4.4 起自動累加
 #   3. 備份名稱改為「治喬視窗備份檔(日期-時間)」，時間到秒（yyyyMMdd-HHmmss）
 #   4. 顯示密碼改為簡潔眼睛圖示（閉眼＝隱藏，開眼＝顯示），放在密碼欄右側
+#   7. 分頁長按 8 秒顯示／收起第二列 26–50（取代長按「最愛」10 秒）
+#   8. 取消分頁改顏色功能（長按和右鍵選單）
+#   9. 第 25 頁固定網站改成和手機版相同
+#   10. 第 25 頁固定網站改回電腦版設定 https://github.com/login（手機版同步）
+#   11. 第 25 頁固定網站改用手機 APP 的網址 https://github.com/bc038030-CHIAO
+#   12. 觸控螢幕和觸控板可以兩指縮放網頁
 # [V3.4.1｜2026-12-26]
 #   1. 長按 30 秒才出現「修改密碼」
 #   2. 開發者資訊的文字改為不能長按選取複製
@@ -466,6 +472,8 @@ jobs:
 
           app.on('web-contents-created', (e, wc) => {
             if (wc.getType() !== 'webview') return;
+            // [V3.4.4｜2026-12-26 10:37:09] 兩指縮放
+            wc.on('did-finish-load', () => wc.setVisualZoomLevelLimits(1, 3).catch(() => {}));
             // 網頁要開新視窗時，改在目前帳號內開啟
             wc.setWindowOpenHandler(({ url }) => {
               if (url.startsWith('https://')) wc.loadURL(url);
@@ -660,10 +668,9 @@ jobs:
           #tabs button:nth-child(n+11):nth-child(-n+15) { background:#E4F6DE; }
           #tabs button:nth-child(n+16):nth-child(-n+20) { background:#E2F1FF; }
           #tabs button:nth-child(n+21):nth-child(-n+25) { background:#F2E8FD; }
-              /* 右鍵自訂的分頁顏色（蓋過預設分組色，目前分頁仍有紅邊和粗體） */
-              #tabs button.custom.custom { background:var(--c); color:var(--t); }
+
             #tabs button { flex:1 1 0; padding-left:2px; padding-right:2px; font-size:12px; }
-            /* 1–25 固定顯示；26–50 是第二列，長按「最愛」10 秒顯示或隱藏（顯示時把下面往下推，按鈕不會被蓋住） */
+            /* 1–25 固定顯示；26–50 是第二列，長按分頁 8 秒顯示或隱藏（顯示時把下面往下推，按鈕不會被蓋住） */
             #tabs { position:relative; }
             #tabs button:nth-child(n+26) { position:absolute; top:100%; width:4%; margin-top:0; border-bottom:1px solid #919B9C; z-index:15; visibility:hidden; }
             #tabs.more button:nth-child(n+26) { visibility:visible; }
@@ -776,7 +783,8 @@ jobs:
           <script>
           const views = [], tabs = [], urls = [];
           let current = 0;
-          const LAST = 24, FIXED = 'https://github.com/login';  // 第 25 個分頁固定開這個網站（位置不動，才不會掉登入）
+          // [V3.4.4｜2026-12-26 10:25:50] 第 25 頁固定網站和手機版相同
+          const LAST = 24, FIXED = 'https://github.com/bc038030-CHIAO';  // 第 25 個分頁固定開這個網站（位置不動，才不會掉登入）
           const store = localStorage;
           const $ = id => document.getElementById(id);
           document.title = '治喬視窗';
@@ -896,48 +904,12 @@ jobs:
 
           const folders = [], parents = [];
           const baseName = p => p.split(/[\\/]/).filter(Boolean).pop() || p;
-          // 分頁自訂顏色：長按 5 秒或按右鍵選
-          const COLORS = [['🔴 紅', '#FF9E9E'], ['🟠 橘', '#FFC078'], ['🟡 黃', '#FFE866'], ['🟢 綠', '#9BE38A'], ['🔵 藍', '#94C8FF'], ['🟣 紫', '#D2A8F5'], ['🟤 咖啡', '#8B5A2B'], ['⚫ 黑', '#333333']];
-          function paint(i) {
-            const c = load('colors', {})[i], t = tabs[i];
-            t.classList.toggle('custom', !!c);
-            if (!c) return;
-            const n = parseInt(c.slice(1), 16);
-            const light = 0.299 * (n >> 16) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255);
-            t.style.setProperty('--c', c);
-            t.style.setProperty('--t', light > 140 ? '#000' : '#fff');
-          }
-          function setColor(i, c) {
-            const all = load('colors', {});
-            if (c) all[i] = c; else delete all[i];
-            store.setItem('colors', JSON.stringify(all));
-            paint(i);
-          }
-          const picker = document.createElement('input');
-          picker.type = 'color';
-          picker.style.cssText = 'position:fixed; width:1px; height:1px; opacity:0; pointer-events:none';
-          document.body.appendChild(picker);
-          function colorMenu(i) {
-            closeMenu();
-            openMenu(tabs[i], [
-              ...COLORS.map(([name, c]) => ({ name, run: () => setColor(i, c) })),
-              { name: '🎨 其他顏色…', run: () => {
-                const r = tabs[i].getBoundingClientRect();
-                picker.style.left = r.left + 'px';
-                picker.style.top = r.bottom + 'px';
-                picker.value = load('colors', {})[i] || '#ffffff';
-                picker.onchange = () => setColor(i, picker.value);
-                picker.click();
-              } },
-              { name: '↩️ 恢復預設顏色', run: () => setColor(i, null) }
-            ]);
-          }
+
           function label(i) {
             // 網頁分頁顯示「號碼 網站名」，避免同一網站的多個帳號分不出來
             const site = store.getItem('title' + i);
             tabs[i].textContent = folders[i] ? baseName(folders[i]) : site ? (i + 1) + ' ' + site : String(i + 1);
-            tabs[i].title = (folders[i] || site || '分頁' + (i + 1)) + '（長按 5 秒或按右鍵改顏色）';
-            paint(i);
+            tabs[i].title = (folders[i] || site || '分頁' + (i + 1)) + '（長按 8 秒顯示或收起 26–50）';
           }
 
           // 捲到看得見時才產生縮圖，大資料夾才不會卡
@@ -1051,11 +1023,10 @@ jobs:
             });
             b.id = 'tab' + i;
             if (i >= 25) b.style.left = (i - 25) * 4 + '%';
-            b.oncontextmenu = e => { e.preventDefault(); colorMenu(i); };
-            // 長按左鍵 5 秒：改顏色
+            // [V3.4.4｜2026-12-26 10:18:53] 長按左鍵 8 秒：顯示或收起 26–50
             b.onmousedown = e => {
               held = false;
-              if (e.button === 0) timer = setTimeout(() => { held = true; colorMenu(i); }, 5000);
+              if (e.button === 0) timer = setTimeout(() => { held = true; $('tabs').classList.toggle('more'); }, 8000);
             };
             b.onmouseup = b.onmouseleave = () => clearTimeout(timer);
             $('tabs').appendChild(b);
@@ -1290,14 +1261,8 @@ jobs:
             { name: '📂 開啟 Office 檔案…', run: () => app.openOffice() },
             { name: '🌐 網頁版 Office（在目前分頁）', url: 'https://www.office.com' }
           ]);
-          // 「最愛」：短按加入書籤；長按 10 秒顯示／隱藏第二行分頁
-          let starTimer, starHeld = false;
-          $('star').onmousedown = e => {
-            starHeld = false;
-            if (e.button === 0) starTimer = setTimeout(() => { starHeld = true; $('tabs').classList.toggle('more'); }, 10000);
-          };
-          $('star').onmouseup = $('star').onmouseleave = () => clearTimeout(starTimer);
-          $('star').onclick = () => { if (starHeld) { starHeld = false; return; } if (folders[current]) return; add('bookmarks', views[current].getTitle(), urls[current]); $('star').textContent = '✅ 最愛'; setTimeout(() => $('star').textContent = '❤️ 最愛', 1000); };
+          // [V3.4.4｜2026-12-26 10:18:53] 「最愛」：按一下加入書籤
+          $('star').onclick = () => { if (folders[current]) return; add('bookmarks', views[current].getTitle(), urls[current]); $('star').textContent = '✅ 最愛'; setTimeout(() => $('star').textContent = '❤️ 最愛', 1000); };
           $('badd').onclick = () => { add('bookmarks', $('bn').value, $('bu').value); $('bn').value = $('bu').value = ''; };
           $('hadd').onclick = () => { add('homes', $('hn').value, $('hu').value); $('hn').value = $('hu').value = ''; };
           app.onBookmark(b => add('bookmarks', b.name, b.url));
@@ -1359,7 +1324,7 @@ jobs:
           let aboutTimer;
           function aboutMenu(full) {
             closeMenu();
-            openMenu($('aboutbtn'), [...(full ? [{ name: '📦 備份', run: () => app.pack({ ...lists, colors: load('colors', {}) }) }, { name: '📥 還原', run: importPack }] : []), { name: 'ℹ️ 版本', run: () => app.about(VER, BUILD_DATE) }]);
+            openMenu($('aboutbtn'), [...(full ? [{ name: '📦 備份', run: () => app.pack(lists) }, { name: '📥 還原', run: importPack }] : []), { name: 'ℹ️ 版本', run: () => app.about(VER, BUILD_DATE) }]);
             const ver = $('menu').lastChild;
             ver.onmousedown = e => {
               if (e.button !== 0 || full) return;
