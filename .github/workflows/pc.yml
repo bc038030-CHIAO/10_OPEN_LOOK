@@ -1,7 +1,8 @@
-# 【註解規則】修改後請在檔案開頭加註解：[版號｜日期]，同版本同日期寫同一段，用 1、2、3 編號，舊註解保留；修改的程式上方也標記版號和日期。
-# [V3.4.4｜2026-12-26]
+# 【註解規則】修改後請在檔案開頭加註解：[版號｜日期 時:分:秒]（台灣時區 UTC+8），同版本同日期寫同一段，用 1、2、3 編號，舊註解保留；修改的程式上方也標記版號和日期。
+# [V3.4.4｜2026-12-26 08:30:54]
 #   1. 程式圖示改為資料夾視圖（和手機版相同）
 #   2. 版號從 V3.4.4 起自動累加
+#   3. 備份名稱改為「治喬視窗備份檔(日期-時間)」，時間到秒（yyyyMMdd-HHmmss）
 # [V3.4.1｜2026-12-26]
 #   1. 長按 30 秒才出現「修改密碼」
 #   2. 開發者資訊的文字改為不能長按選取複製
@@ -29,7 +30,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # [V3.4.4｜2026-12-26] 從這次起：第 1 次打包 = V3.4.4，之後是 3.4.5、3.4.6…（手機版和電腦版取打包次數較多的那個，版號才會一致）
+          # [V3.4.4｜2026-12-26 08:30:54] 從這次起：第 1 次打包 = V3.4.4，之後是 3.4.5、3.4.6…（手機版和電腦版取打包次數較多的那個，版號才會一致）
           N=1
           for w in build.yml pc.yml; do
             C=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$w/runs?created=%3E%3D2026-12-26T00:00:33Z&per_page=1" --jq .total_count)
@@ -150,7 +151,7 @@ jobs:
           const dataIn = dir => ['data.bin', 'data.bin.bak'].map(n => path.join(dir, n)).find(f => fs.existsSync(f));
           async function packTo(parent, lists) {
             const stamp = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
-            const out = path.join(parent, '治喬文件夾-' + stamp);
+            const out = path.join(parent, '治喬視窗備份檔(' + stamp + ')'); // [V3.4.4｜2026-12-26 08:30:54] 備份名稱：治喬視窗備份檔(日期-時間)
             const data = path.join(out, '治喬資料'), src = app.getPath('userData');
             fs.mkdirSync(data, { recursive: true });
             const cookies = {};
@@ -1422,7 +1423,7 @@ jobs:
           </html>
           END_OF_FILE
           echo "const VER='$VER', BUILD_DATE='$BUILD_DATE';" > ver.js
-          # [V3.4.4｜2026-12-26] 程式圖示改為資料夾視圖（和手機版相同）
+          # [V3.4.4｜2026-12-26 08:30:54] 程式圖示改為資料夾視圖（和手機版相同）
           base64 -d > icon.png <<'END_OF_FILE'
           iVBORw0KGgoAAAANSUhEUgAAAgAAAAIACAYAAAD0eNT6AAA1VklEQVR42u3de5xdZXn3/+91r7X2
           7JnJ5EQmCchJsB6Ax6r0pLVNqKdw8FSdPBWFiCC8elTor0/r83rsZNo+Tz1Urbb+LBaKgmCdedQq
