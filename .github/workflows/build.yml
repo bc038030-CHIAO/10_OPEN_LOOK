@@ -38,6 +38,8 @@
 #   36. 分頁標籤列再降低（約 16dp）
 #   37. 複製、貼上選單的字放大
 #   38. 搜尋改用 DuckDuckGo 並關閉搜尋廣告（清除搜尋紀錄一併適用）
+#   39. 搜尋、複製選單改為圓角細框
+#   40. ★ 選單、標題選單、對話框統一改為圓角細框
 # [V3.4.1｜2026-12-26]
 #   1. 長按 30 秒才出現「修改密碼」
 #   2. 開發者資訊的文字改為不能長按選取複製
@@ -333,7 +335,8 @@ jobs:
                       final LinearLayout rows = new LinearLayout(this);
                       rows.setOrientation(LinearLayout.VERTICAL);
                       final PopupWindow menu = new PopupWindow(rows, -2, -2, true);
-                      menu.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xFFFFFFFF));
+                      // [V3.4.4｜2026-12-26 11:46:35] 下拉選單改圓角
+                      menu.setBackgroundDrawable(roundPanel());
                       menu.setElevation(8 * getResources().getDisplayMetrics().density);
                       final java.util.function.Consumer<String> pick = t -> {
                           if (t.startsWith("擋廣告")) {
@@ -729,7 +732,8 @@ jobs:
                   ScrollView scroll = new ScrollView(this);
                   scroll.addView(rows);
                   final PopupWindow menu = new PopupWindow(scroll, -2, -2, true);
-                  menu.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xFFFFFFFF));
+                  // [V3.4.4｜2026-12-26 11:46:35] 下拉選單改圓角
+                  menu.setBackgroundDrawable(roundPanel());
                   menu.setElevation(8 * getResources().getDisplayMetrics().density);
                   for (int i = 0; i < list.length(); i++) {
                       final String link = list.optJSONObject(i).optString("url");
@@ -787,12 +791,25 @@ jobs:
                           .show();
               }
 
+              // [V3.4.4｜2026-12-26 11:46:35] 選單和對話框共用的圓角細框底圖
+              android.graphics.drawable.GradientDrawable roundPanel() {
+                  float d = getResources().getDisplayMetrics().density;
+                  android.graphics.drawable.GradientDrawable panel = new android.graphics.drawable.GradientDrawable();
+                  panel.setColor(0xFFFFFFFF);
+                  panel.setCornerRadius(12 * d);
+                  panel.setStroke(Math.max(1, (int) d), 0xFFD0D7DE);
+                  return panel;
+              }
+
               // [V3.4.4｜2026-12-26 10:51:17] 所有對話框：小字、少白邊
               class SmallDialog extends android.app.AlertDialog.Builder {
                   SmallDialog(android.content.Context c) { super(c); }
 
                   @Override public android.app.AlertDialog create() {
                       android.app.AlertDialog dialog = super.create();
+                      // [V3.4.4｜2026-12-26 11:46:35] 對話框改圓角；外框留 16dp，內容才不會被切掉
+                      dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.InsetDrawable(
+                              roundPanel(), (int) (16 * getResources().getDisplayMetrics().density)));
                       // [V3.4.4｜2026-12-26 11:13:45] 只縮小內容，保留外框邊距，避免上下被切掉
                       dialog.setOnShowListener(d -> shrink(dialog.findViewById(android.R.id.content)));
                       return dialog;
@@ -957,9 +974,10 @@ jobs:
                       hideBubble();
                       if (items.isEmpty() || getWindowToken() == null) return;
                       float d = getResources().getDisplayMetrics().density;
-                      int limit = getWidth() - (int) (16 * d);
+                      int limit = getWidth() - (int) (28 * d);
                       LinearLayout all = new LinearLayout(getContext()), line = null;
                       all.setOrientation(LinearLayout.VERTICAL);
+                      all.setPadding((int) (6 * d), 0, (int) (6 * d), 0);
                       int used = 0;
                       for (android.view.MenuItem item : items) {
                           TextView cell = new TextView(getContext());
@@ -990,7 +1008,12 @@ jobs:
                       int y = selected.top - h - gap; // 放在選取文字上方，放不下改放下方
                       if (y < 0) y = Math.min(selected.bottom + 3 * gap, getHeight() - h);
                       bubble = new PopupWindow(all, -2, -2, false); // 不搶焦點，選取範圍和鍵盤保持不變
-                      bubble.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xFFFFFFFF));
+                      // [V3.4.4｜2026-12-26 11:46:06] 選單改圓角、淺灰細框、左右留白
+                      android.graphics.drawable.GradientDrawable panel = new android.graphics.drawable.GradientDrawable();
+                      panel.setColor(0xFFFFFFFF);
+                      panel.setCornerRadius(12 * d);
+                      panel.setStroke(Math.max(1, (int) d), 0xFFD0D7DE);
+                      bubble.setBackgroundDrawable(panel);
                       bubble.setElevation(8 * d);
                       bubble.showAtLocation(this, android.view.Gravity.NO_GRAVITY, x, at[1] + Math.max(0, y));
                   }
