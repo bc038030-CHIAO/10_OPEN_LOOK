@@ -3,6 +3,7 @@
 #   1. 程式圖示改為資料夾視圖（和手機版相同）
 #   2. 版號從 V3.4.4 起自動累加
 #   3. 備份名稱改為「治喬視窗備份檔(日期-時間)」，時間到秒（yyyyMMdd-HHmmss）
+#   4. 顯示密碼改為簡潔眼睛圖示（閉眼＝隱藏，開眼＝顯示），放在密碼欄右側
 # [V3.4.1｜2026-12-26]
 #   1. 長按 30 秒才出現「修改密碼」
 #   2. 開發者資訊的文字改為不能長按選取複製
@@ -671,6 +672,11 @@ jobs:
           #tabs button.on.on { height:20px; margin-top:0; border-top:1px solid #919B9C; font-weight:normal; box-shadow:inset 0 0 0 2px #F8B636; }
           #lock { position:fixed; inset:0; z-index:30; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:#ECE9D8; }
             #lock input { width:260px; }
+            /* [V3.4.4｜2026-12-26 09:42:31] */
+            #lock input { box-sizing:border-box; }
+            #pwbox { position:relative; }
+            #pw { padding-right:38px; }
+            #lock #eye { position:absolute; right:2px; top:0; bottom:0; width:34px; height:auto; padding:0; border:0; background:none; box-shadow:none; display:flex; align-items:center; justify-content:center; }
             #lock { top:32px; }
             #login, #paste { display:none; }
             #cut { position:fixed; inset:0; z-index:40; display:none; cursor:crosshair; -webkit-app-region:no-drag; overflow:hidden; }
@@ -705,9 +711,12 @@ jobs:
           <body>
           <div id="lock">
             <h3 id="locktitle">請輸入密碼</h3>
-            <input id="pw" type="password" placeholder="密碼（輸入後按 Enter）">
+            <!-- [V3.4.4｜2026-12-26 09:42:31] 眼睛圖示放在密碼欄右側 -->
+            <div id="pwbox">
+              <input id="pw" type="password" placeholder="密碼（輸入後按 Enter）">
+              <button id="eye" type="button" title="顯示密碼" aria-label="顯示密碼"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#666" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2,10Q12,20 22,10"/></svg></button>
+            </div>
             <input id="pw2" type="password" placeholder="再輸入一次" hidden>
-            <button id="eye" type="button">👁 顯示密碼</button>
             <div id="caps"></div>
             <div id="lockmsg"></div>
             <button id="enter">登入</button>
@@ -1407,7 +1416,12 @@ jobs:
           $('eye').onclick = () => {
             const show = $('pw').type === 'password';
             $('pw').type = $('pw2').type = show ? 'text' : 'password';
-            $('eye').textContent = show ? '🙈 隱藏密碼' : '👁 顯示密碼';
+            // [V3.4.4｜2026-12-26 09:42:31] 只換圖示
+            $('eye').innerHTML = show
+              ? '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#666" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5,12Q12,1 22.5,12Q12,23 1.5,12Z"/><circle cx="12" cy="12" r="3" fill="#666" stroke="none"/></svg>'
+              : '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#666" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2,10Q12,20 22,10"/></svg>';
+            $('eye').title = show ? '隱藏密碼' : '顯示密碼';
+            $('eye').setAttribute('aria-label', $('eye').title);
             $('pw').focus();
           };
           for (const type of ['keydown', 'keyup', 'mousedown', 'mousemove']) $('lock').addEventListener(type, e => {
