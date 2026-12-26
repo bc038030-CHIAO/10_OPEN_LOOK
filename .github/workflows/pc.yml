@@ -1,4 +1,10 @@
 # 【註解規則】修改後請在檔案開頭加註解：[版號｜日期 時:分:秒]（台灣時區 UTC+8），同版本同日期寫同一段，用 1、2、3 編號，舊註解保留；修改的程式上方也標記版號和日期。每改一次版號 +1。
+# [V3.4.26｜2026-12-26 20:27:05]
+#   1. 匯入改為重新啟動、分頁開啟前才換資料，失敗換回原資料
+#   2. 還原失敗仍可登入；錯誤訊息分開顯示密碼錯誤和其他原因
+#   3. 重新開啟不載入上次的頁面和資料夾，只保留登入、書籤、首頁
+#   4. 登入時清除網頁快取和搜尋視窗資料
+#   5. 打包版號改為直接讀取檔頭最新版號
 # [V3.4.25｜2026-12-26 18:55:01]
 #   1. 翻譯按鈕的紅色「E」改為藍色
 # [V3.4.24｜2026-12-26 18:54:31]
@@ -55,13 +61,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: actions/checkout@v4
       - name: version
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          # [V3.4.4｜2026-12-26 08:30:54] 從這次起：第 1 次打包 = V3.4.4，之後是 3.4.5、3.4.6…（手機版和電腦版取打包次數較多的那個，版號才會一致）
-          # [V3.4.19｜2026-12-26 18:21:36] 版號改依電腦版打包編號強制累加：#63 = 3.4.19，之後每次 +1
-          echo "VER=3.4.$((GITHUB_RUN_NUMBER - 44))" >> "$GITHUB_ENV"
+          # [V3.4.26｜2026-12-26 20:27:05] 版號讀取檔頭第一個 [V…]
+          VER=$(sed -n '/^# \[V[0-9]/{s/^# \[V\([0-9.]*\).*/\1/p;q;}' .github/workflows/pc.yml)
+          test -n "$VER"
+          echo "VER=$VER" >> "$GITHUB_ENV"
           echo "BUILD_DATE=$(TZ=UTC-8 date +%Y-%m-%d)" >> "$GITHUB_ENV"
       - name: create-project
         run: |
@@ -225,10 +231,27 @@ jobs:
               { env: { ...process.env, ZIP_FROM: from, ZIP_TO: to }, windowsHide: true }, err => err ? fail(err) : done()));
           }
           // 把備份裡的網站資料放回帳號資料夾
+          // [V3.4.26｜2026-12-26 20:27:05] 舊資料先改名保留，失敗就換回
           function putData(from, dst) {
-            for (let i = 0; i < 50; i++) {
-              const dir = path.join('Partitions', 'account-' + i);
-              for (const name of ['Local Storage', 'IndexedDB']) copyLogin(path.join(from, dir, name), path.join(dst, dir, name));
+            const done = [];
+            try {
+              for (let i = 0; i < 50; i++) {
+                const dir = path.join('Partitions', 'account-' + i);
+                for (const name of ['Local Storage', 'IndexedDB']) {
+                  const a = path.join(from, dir, name), b = path.join(dst, dir, name), old = b + '.old';
+                  if (!fs.existsSync(a)) continue;
+                  fs.rmSync(old, { recursive: true, force: true });
+                  if (fs.existsSync(b)) fs.renameSync(b, old);
+                  done.push([b, old]);
+                  copyLogin(a, b);
+                }
+              }
+            } catch (err) {
+              for (const [b, old] of done.reverse()) {
+                fs.rmSync(b, { recursive: true, force: true });
+                if (fs.existsSync(old)) fs.renameSync(old, b);
+              }
+              throw err;
             }
           }
           // 新電腦第一次登入：把帳號的 Cookie 放回去
@@ -286,9 +309,21 @@ jobs:
                   if (pw.length < 6) return false;
                   writeAuth(seal(pw));
                 }
-                await restoreSeed(pw);
+                // [V3.4.26｜2026-12-26 20:27:05] 還原失敗不擋登入
                 secret = pw;
                 unlocked = true;
+                try { await restoreSeed(pw); }
+                catch (err) { await dialog.showMessageBox(win, { type: 'warning', message: '備份資料還原失敗，仍可登入', detail: err.message }); }
+                // [V3.4.26｜2026-12-26 20:27:05] 清快取，不清 Cookie 和登入資料
+                try {
+                  for (let i = 0; i < 50; i++) {
+                    if (!fs.existsSync(path.join(app.getPath('userData'), 'Partitions', 'account-' + i))) continue;
+                    const ses = session.fromPartition('persist:account-' + i);
+                    await ses.clearCache();
+                    await ses.clearStorageData({ storages: ['shadercache', 'cachestorage'] });
+                  }
+                  await session.fromPartition('persist:search').clearStorageData();
+                } catch (err) { console.error(err.message); }
                 return true;
               } catch (err) { return false; }
             });
@@ -316,34 +351,28 @@ jobs:
               if (!seedIn(dir)) return { error: '這個資料夾不是備份出來的治喬資料（缺少 seed.bin）' };
               return { dir };
             });
-            ipcMain.handle('importPack', async (e, dir, pw) => {
-              if (!unlocked) return { error: '請先登入' };
-              const dst = app.getPath('userData');
-              try {
-                const seed = openBox(fs.readFileSync(seedIn(dir)), pw);
-                const packed = dataIn(dir);
-                if (packed) {
-                  const stage = stageDir();
-                  try { await openData(packed, stage, pw); putData(stage, dst); }
-                  finally { fs.rmSync(stage, { recursive: true, force: true }); }
-                } else putData(dir, dst);  // 舊版沒加密的備份
-                for (let i = 0; i < 50; i++) {
-                  if (!seed.cookies[i]) continue;
-                  const ses = session.fromPartition('persist:account-' + i);
-                  for (const c of seed.cookies[i] || []) {
-                    const d = { url: (c.secure ? 'https://' : 'http://') + c.domain.replace(/^\./, '') + c.path,
-                      name: c.name, value: c.value, path: c.path, secure: c.secure, httpOnly: c.httpOnly, sameSite: c.sameSite };
-                    if (!c.hostOnly) d.domain = c.domain;
-                    if (!c.session) d.expirationDate = c.expirationDate;
-                    try { await ses.cookies.set(d); } catch (err) { console.error(err.message); }
-                  }
-                  await ses.cookies.flushStore();
-                }
-                return { ok: true, lists: seed.lists };
-              } catch (err) {
-                return { error: '還原失敗，密碼可能不對，或檔案已毀損' };
-              }
-            });
+          // [V3.4.26｜2026-12-26 20:27:05] 只暫存，下次登入時才套用
+          ipcMain.handle('importPack', async (e, dir, pw) => {
+            if (!unlocked) return { error: '請先登入' };
+            let seed;
+            try { seed = openBox(fs.readFileSync(seedIn(dir)), pw); }
+            catch (err) { return { error: '還原失敗，密碼不對，或備份檔已毀損' }; }
+            const stage = stageDir(), dst = app.getPath('userData');
+            try {
+              const packed = dataIn(dir);
+              if (packed) await openData(packed, stage, pw);
+              else putData(dir, stage);  // 舊版沒加密的備份
+              fs.mkdirSync(path.join(stage, 'Partitions'), { recursive: true });
+              fs.rmSync(path.join(stage, 'data.zip'), { force: true });
+              await sealData(stage, path.join(dst, 'data.bin'), secret);
+              fs.writeFileSync(seedFile(), lockBox(seed, secret));
+              return { ok: true, lists: seed.lists };
+            } catch (err) {
+              return { error: '還原失敗：' + err.message };
+            } finally {
+              fs.rmSync(stage, { recursive: true, force: true });
+            }
+          });
             // 匯入帳號資料後，重新啟動讓資料生效（分頁可能已經在用，直接複製檔案不安全）
             ipcMain.handle('relaunch', () => { if (!unlocked) return;
             // 攜帶版要重開原本的 EXE，不是解壓出來的暫存檔
@@ -1016,12 +1045,11 @@ jobs:
               const w = document.createElement('webview');
               w.setAttribute('partition', 'persist:account-' + i);  // 每個帳號獨立儲存
               w.setAttribute('allowpopups', '');
-              urls[i] = i === LAST ? FIXED : store.getItem('page' + i) || homeUrl();
+              urls[i] = i === LAST ? FIXED : urls[i] || homeUrl(); // [V3.4.26｜2026-12-26 20:27:05]
               w.src = urls[i];
               const remember = e => {
                 if (e.isMainFrame === false) return;
                 urls[i] = e.url;
-                store.setItem('page' + i, e.url);
                 // 正在網址列打字時，網頁換網址不能蓋掉輸入中的內容
                 if (i === current && !folders[i] && document.activeElement !== $('url')) $('url').value = e.url;
               };
@@ -1066,7 +1094,6 @@ jobs:
 
           const go = u => {
             if (folders[current]) {
-              store.setItem('page' + current, u);
               if (views[current]) views[current].src = u;
               urls[current] = u;
               return leaveFolder();
@@ -1380,7 +1407,7 @@ jobs:
             const moved = await app.takeLists();
             if (moved) for (const k in moved) store.setItem(k, JSON.stringify(moved[k]));
             loadLists();
-            tabs.forEach((t, i) => { folders[i] = i === LAST ? null : store.getItem('folder' + i); label(i); });
+            tabs.forEach((t, i) => { store.removeItem('page' + i); store.removeItem('folder' + i); label(i); }); // [V3.4.26｜2026-12-26 20:27:05]
             draw();
             show(0);
           }
